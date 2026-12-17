@@ -13,8 +13,8 @@ void settings_defaults(Settings* s) {
     memset(s, 0, sizeof *s);
     s->window_size = 2;            // 1195x896: two screen lines per arcade line
     s->enhanced = 1;
-    s->enhanced_visual_effects = 1;
-    s->sogetsu_water_replacement = 1;
+    s->enhanced_visual_effects = 0;
+    s->sogetsu_water_replacement = 0;
     s->volume = 100;
     s->soundtrack = SOUNDTRACK_ORIGINAL;   // only does anything when there are files in music/
     s->arranged_volume = 60;
