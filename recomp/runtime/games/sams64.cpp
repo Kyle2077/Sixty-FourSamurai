@@ -96,8 +96,79 @@ static void ss_super_commands() {
     }
 }
 
+// On the turn during Kaku, the same physical diagonal changes from down-back
+// to down-forward. Transfer only that step, never a button or a move ID.
+void ss_rin_direction_hook(recomp_context* ctx) {
+    const uint32_t a = (uint32_t)ctx->r16;
+    const int p = a == k_ss_char[0] ? 0 : a == k_ss_char[1] ? 1 : -1;
+    if (p < 0) return;
+    struct Sample { uint32_t frame, facing, direction; };
+    static Sample last[2]{};
+    const Sample prev = last[p];
+    if (netplay_active() || hw_read8(0x8006A503u) != 1 || mem_r16(a) != 2 ||
+        mem_r16(a + 8) != 0 || mem_r16(a + 0x72) != 0x85AE || mem_r32(a + 0xA0) != 5) {
+        last[p] = {};
+        return;
+    }
+    const uint32_t now = hw_frame_number(), face = mem_r32(a + 0x254);
+    const uint32_t dir = mem_r16(a + 0x2B0) & 15;
+    last[p] = {now, face, dir};
+    if (now - prev.frame > 2 || face == prev.facing || prev.direction != 6 || dir != 8) return;
+
+    // a3 = command progress array, t4 = command IDs. Both motions have
+    // already matched down. Keep the forward command's original timeout.
+    const uint32_t slots = (uint32_t)ctx->r7, ids = (uint32_t)ctx->r12;
+    if (slots == 0x8003D850u + p * 0x190u &&
+        mem_r16(ids + 6) == 0x24 && mem_r16(ids + 10) == 0xAE &&
+        mem_r32(slots + 0x18) == 2 && mem_r32(slots + 0x28) == 1)
+        mem_w32(slots + 0x28, 2);
+}
+
+// Offline only. Delay the native end-of-reaction flag, leaving the move
+// scripts, collision, block and combo damage calculations to the game.
+static void ss_chain_hitstun() {
+    struct Reaction {
+        uint32_t hurt, opener, first_end;
+    };
+    static Reaction seen[2]{};
+    const bool playing = !netplay_active() && hw_read8(0x8006A503u) == 1;
+    const uint32_t now = hw_frame_number();
+    for (int p = 0; p < 2; ++p) {
+        auto& r = seen[p];
+        const uint32_t a = k_ss_char[p], d = k_ss_char[1-p];
+        if (!playing || mem_r32(a + 0xA0) != 5 || mem_r32(d + 0xA0) != 6 ||
+            (int32_t)mem_r32(d + 0x204) <= 0) {
+            r = {};
+            continue;
+        }
+        const uint32_t hurt = mem_r16(d + 0x72), move = mem_r16(a + 0x72);
+        if (r.hurt != hurt) {
+            r = {hurt, 0, 0};
+            const uint32_t id = mem_r16(a);
+            if (id == 0 && move == 0x80D2 && hurt == 0x44) r.opener = move; // AA, both styles
+            if (id == 2 && mem_r16(a + 8) == 0) { // Slash Genjuro
+                if (move == 0x22 && hurt == 0x46) r.opener = move;
+                if (move == 0x85AE && (hurt == 0x64 || hurt == 0x65)) r.opener = move;
+            }
+        }
+        if (!r.opener || mem_r32(d + 0x68) != 1) continue;
+        // Kaku is already committed at this script address, several updates
+        // before the action ID changes. Stopping after Kiba stays unmodified.
+        const bool committed =
+            (r.opener == 0x80D2 && move == 0x8115) ||
+            (r.opener == 0x22 && (move == 0x85AE ||
+                (move == 0x22 && mem_r32(a + 0x74) == 0x80187EB4))) ||
+            (r.opener == 0x85AE && move == 0x85B0);
+        if (!committed) { r.opener = 0; continue; }
+        if (!r.first_end) r.first_end = now;
+        if (now - r.first_end < (r.opener == 0x80D2 ? 6u : 14u))
+            mem_w32(d + 0x68, 0);
+    }
+}
+
 static void ss_frame(void) {
     ss_super_commands();
+    ss_chain_hitstun();
     const int pick = g_char_pick[1];
     if (pick <= 0 || pick > 4) { ss_pick_clear(); return; }
     static bool atexit_set = false;

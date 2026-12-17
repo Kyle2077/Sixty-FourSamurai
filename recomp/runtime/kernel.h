@@ -17,6 +17,7 @@ extern "C" {
 void game_view_hook(recomp_context* ctx);
 void game_cull_hook(recomp_context* ctx);
 void game_damage_hook(recomp_context* ctx);
+void ss_rin_direction_hook(recomp_context* ctx);
 void game_anim_hook(recomp_context* ctx);
 void game_attack_hook(recomp_context* ctx);
 int game_hud_hook(recomp_context* ctx);
