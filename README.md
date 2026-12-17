@@ -2,6 +2,27 @@
 
 # Sixty-Four Samurai
 
+## SS64 integrated edition
+
+This fork adds three independently reviewable changes to the first game.
+
+- **Visual effects** adds weapon trails, character afterimages, translucent smoke, fire and water, and new water pillars. Display has separate switches for **Enhanced visual effects** and **Sogetsu water replacement**. Both default to on. Disabling the first switch suspends the second and preserves its setting. Use Enhanced graphics for afterimages and water pillars. The + and - keys change trail opacity in five percentage point steps.
+- **Controls** adds four remappable button combinations. The optional offline Rules setting changes the super input for Haohmaru, Genjuro and Ukyo from 4632+AB to 236+BC and updates the move list.
+- **Offline gameplay** extends hitstun on confirmed follow-ups for Haohmaru's AA into B and Slash Genjuro's three-stage attack. The latter retains a matched diagonal when Genjuro crosses sides during the second hit.
+
+The three branches are [visual effects](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/visual-effects), [controls](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/controls) and [gameplay](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/gameplay). The integrated branch combines all three. The master branch tracks upstream.
+
+### Building this branch on Windows
+
+Use your own ROM archives and the toolchain from the upstream setup package. Set `SS64_TOOLS` to the extracted `files` directory containing Python, clang and N64Recomp. Run the following in PowerShell from the repository root, using the paths to your archives.
+
+```powershell
+./build.ps1 -Rom ./sams64.zip -Bios ./hng64.zip
+./lab/buildLocal/SamuraiShodown64.exe
+```
+
+The upstream download described below builds the upstream version. For this branch, use the local build above. [Test notes](tests/README.md) cover the replay and geometry checks.
+
 **Samurai Shodown 64 and Samurai Shodown 64: Warriors Rage, running natively on Windows PCs.**
 
 Sixty-Four Samurai is an unofficial PC version of SNK's two Hyper Neo Geo 64 Samurai Shodown games. It is

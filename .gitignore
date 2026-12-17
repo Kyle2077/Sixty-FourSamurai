@@ -55,3 +55,9 @@ recomp/tracks_*.ini
 recomp/movelist.ini
 recomp/movelist_*.ini
 recomp/music_*/
+
+# Local SS64 builds, replay traces and user data
+/lab/
+/*.ini
+/*.log
+/*.exe
