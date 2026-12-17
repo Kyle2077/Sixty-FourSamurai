@@ -50,3 +50,10 @@ text = "    game_cull_hook(ctx);"
 func = "func_800E3618"
 before_vram = 0x800E3620
 text = "    game_damage_hook(ctx);"
+
+# Slash Genjuro, Kaku -> Rin. The native command slots have been selected,
+# but the matcher has not yet consumed either input sample for this update.
+[[patches.hook]]
+func = "func_800E1FF8"
+before_vram = 0x800E20A0
+text = "    ss_rin_direction_hook(ctx);"
