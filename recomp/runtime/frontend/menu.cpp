@@ -142,6 +142,9 @@ static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
 static int ss64_effects_visible() { return !std::strcmp(g_game.rom_folder, "sams64"); }
+ACCESS(hd_characters, hd_characters)
+ACCESS(stage_lighting, stage_lighting)
+ACCESS(stage_air, stage_air)
 ACCESS(enhanced_visual_effects, enhanced_visual_effects)
 static int get_sogetsu_water() { return sogetsu_replacement_on(); }
 static void set_sogetsu_water(int value) {
@@ -293,6 +296,12 @@ static const Item k_display[] = {
     {IT_CHOICE, "Widescreen display", "Where the health bars and the boxes at the top sit in widescreen fights: where the arcade put them, or out at the edges of the screen.",
      get_hud_edges, set_hud_edges, k_hud, NCH(k_hud), 0, 0, 0, nullptr, 0, widescreen_on, nullptr, nullptr, nullptr, nullptr, nullptr, is_buriki},
     CHOICE("Graphics", "Enhanced redraws the 3D on your graphics card at high resolution. F9 switches while playing.", get_graphics, set_graphics, k_graphics, nullptr),
+    {IT_TOGGLE, "HD remastered characters", "Use HD Haohmaru for Slash and Bust in all colors. Offline only. Requires Enhanced graphics.",
+     get_hd_characters, set_hd_characters, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
+    {IT_TOGGLE, "Lighting and shadows", "Stage light and projected fighter shadows. Offline. Key 0.",
+     get_stage_lighting, set_stage_lighting, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
+    {IT_TOGGLE, "Atmosphere", "Distance haze, height fog and directional scattering. Offline. Key 9.",
+     get_stage_air, set_stage_air, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
     {IT_TOGGLE, "Enhanced visual effects", "Weapon trails, afterimages and translucent effects. Afterimages require Enhanced graphics.",
      get_enhanced_visual_effects, set_enhanced_visual_effects, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
     {IT_TOGGLE, "Sogetsu water replacement", "Replace Sogetsu's water pillars in Gekko, Lotus Dance and both supers. Requires Enhanced graphics and visual effects.",
