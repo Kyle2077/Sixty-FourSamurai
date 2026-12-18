@@ -10,6 +10,7 @@ inline bool allowed(){
 }
 inline bool enabled(){return allowed() && g_settings.stage_lighting;}
 inline bool airOn(){return allowed() && g_settings.stage_air;}
+inline bool wood(){return allowed() && g_settings.hd_stages;}
 inline float light[4]{};
 inline unsigned stamp=~0u;
 inline void observe(const float* v,float power,unsigned f){

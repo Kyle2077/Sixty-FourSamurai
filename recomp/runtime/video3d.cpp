@@ -544,6 +544,7 @@ static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float 
 #include "ukyo_echo.h"
 #include "ss60.h"
 #include "haoh_pose.h"
+#include "grass.h"
 
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
@@ -898,6 +899,18 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
         plane::current.block(blob,scenery,mv,m_projectionMatrix,g_view_offx,g_view_offy);
         if(half.draw)plane::half.block(blob,scenery,half.mv,m_projectionMatrix,g_view_offx,g_view_offy);
     }
+    const int strip=sedge::strip(threeDOffset);
+    const bool plant=scenery && (court>=0 || strip>=0) && mount==Mount::Native &&
+        sun::wood() && !netplay_active() && (!g_video_cfg.headless || dumpHD) &&
+        g_settings.enhanced && !savestate_skip_video() &&
+        ((strip>=0 && hw_read8(0x8006a30du)==2) ||
+         (court>=0 && hw_read8(0x8006a30du)==3 && hw_read32(0x8006a4a8u)==0));
+    if(plant){
+        float mv[16];
+        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
+        else memcpy(mv,objectMatrix,sizeof(mv));
+        sedge::plant(court,strip,mv,half);
+    }
     const bool hdHero=mount==Mount::Native && haoh_pose::push(threeDOffset,packet[1],objectMatrix,half);
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
@@ -1007,6 +1020,8 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 if((terrace<4 || terrace>=28) && abs(z)==1200)z=z>0?1000:-1000;
                 currentPoly.bz=1620.f+z;
             }
+            if(plant && strip>=0 && currentPoly.texIndex==0 && currentPoly.palOffset==0x470)
+                currentPoly.surface=8;
             lastPoly = currentPoly;
             currentPoly.effect_alpha=effectAlpha;
             currentPoly.cardOwner=mount==Mount::Sweep ? 1+((packet[1]>>8)&1) : 0;
