@@ -145,6 +145,7 @@ static int ss64_effects_visible() { return !std::strcmp(g_game.rom_folder, "sams
 ACCESS(hd_characters, hd_characters)
 ACCESS(stage_lighting, stage_lighting)
 ACCESS(stage_air, stage_air)
+ACCESS(hd_stages, hd_stages)
 ACCESS(enhanced_visual_effects, enhanced_visual_effects)
 static int get_sogetsu_water() { return sogetsu_replacement_on(); }
 static void set_sogetsu_water(int value) {
@@ -302,6 +303,8 @@ static const Item k_display[] = {
      get_stage_lighting, set_stage_lighting, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
     {IT_TOGGLE, "Atmosphere", "Distance haze, height fog and directional scattering. Offline. Key 9.",
      get_stage_air, set_stage_air, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
+    {IT_TOGGLE, "HD stage surfaces", "HD floors and 3D grass on supported stages. Offline. Key 8.",
+     get_hd_stages, set_hd_stages, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
     {IT_TOGGLE, "Enhanced visual effects", "Weapon trails, afterimages and translucent effects. Afterimages require Enhanced graphics.",
      get_enhanced_visual_effects, set_enhanced_visual_effects, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
     {IT_TOGGLE, "Sogetsu water replacement", "Replace Sogetsu's water pillars in Gekko, Lotus Dance and both supers. Requires Enhanced graphics and visual effects.",

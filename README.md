@@ -4,7 +4,7 @@
 
 ## SS64 integrated edition
 
-This fork extends the first game. Lighting and atmosphere are in progress.
+This fork extends the first game. Lighting and stage upgrades are [in progress](docs/SS64-ROADMAP.md).
 
 - **Visual effects** adds weapon trails, character afterimages, translucent smoke, fire and water, and new water pillars. Display has separate switches for **Enhanced visual effects** and **Sogetsu water replacement**. Both default to on. Disabling the first switch suspends the second and preserves its setting. Use Enhanced graphics for afterimages and water pillars. The + and - keys change trail opacity in five percentage point steps.
 - **Controls** adds four remappable button combinations. The optional offline Rules setting changes the super input for Haohmaru, Genjuro and Ukyo from 4632+AB to 236+BC and updates the move list.
@@ -24,6 +24,26 @@ The optional **HD remastered characters** switch reads a locally supplied `haoh.
 For local replay checks, launch with `--no-nvram --bios bios_us.bin --light-stage trapdoor` using your own US BIOS. Other entries include `clock`, `inn`, `hanzo`, `fogbridge`, `dusk`, `snow`, `night`, `torii`, `shrine` and `maple`. These shortcuts schedule ordinary inputs only when requested. `SS64_SUN_LOG=1` records the active stage, round, projection and atmospheric profile.
 
 Pending work includes more stage and round checks, occlusion-aware shafts, selective bloom, local lights and environment bounce. Evaluate ambient occlusion after adding more stage geometry.
+
+## SS64 stage surfaces (work in progress)
+
+The [stage upgrades](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-hd-stages) build on [SS64 lighting](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-lighting). **Display → HD stage surfaces** or **8** switches both HD floors and the new vegetation on supported stages. Stage materials follow live palette changes and use the same coordinates on the native and interpolated frames.
+
+- The dusk and daytime suspension bridges share a wood material.
+- Firefly Night uses separate materials for the courtyard and the terrace after knockback.
+- Curved grass blades follow the autumn boundary and grow on selected warm courtyard patches.
+
+### Preparing the optional assets
+
+Use Python 3 with NumPy installed. From the repository root, run the following before building, with the path to your own unpacked game files. Choose an output directory for the materials.
+
+```powershell
+python tools/stage_materials/bake.py --output lab/materials --rom-dir 'D:\your-files\roms\sams64'
+```
+
+The tool creates three files totaling about 160 MiB. After building, put `bridge.wood`, `firefly.ground` and `torii.ground` beside the executable. Omitting `--rom-dir` still builds the three floor materials. Supplying it generates the private `recomp/runtime/grass_roots.h` from your local vertex data. Rebuild after generating or changing that file. A build without the header keeps native vegetation. Missing floor data also falls back to the original surface.
+
+The next stages are the two interiors, the terrace cliffs and pines, autumn leaves and snow interaction. More round transitions and camera angles still need playtesting.
 
 ### Building this branch on Windows
 

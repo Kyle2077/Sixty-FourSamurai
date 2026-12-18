@@ -22,6 +22,7 @@ struct Settings {
     int hud_edges;        // widescreen: 1 = the fight display (health bars, boxes) sits at the screen edges, 0 = arcade position
     int stage_lighting;
     int stage_air;
+    int hd_stages;
     int hd_characters;    // SS64 optional offline HD meshes, independent of effects
     int enhanced_visual_effects;
     int sogetsu_water_replacement;

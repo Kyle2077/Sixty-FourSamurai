@@ -475,6 +475,19 @@ static void keyboard(void) {
                 }
                 continue;
             }
+            if (vk=='8' && !ui_menu_visible() && !fe_jukebox() && !bind_uses_game_key(vk) &&
+                !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
+                if (!repeat) {
+                    if(!g_settings.enhanced)ui_toast("Enable Enhanced graphics with F9 first");
+                    else {
+                        g_settings.hd_stages=!g_settings.hd_stages;
+                        apply(1);
+                        ui_toast(g_settings.hd_stages?"HD Floor ON":"HD Floor OFF");
+                        fe_log("HD Floor %s",g_settings.hd_stages?"ON":"OFF");
+                    }
+                }
+                continue;
+            }
             if (vk=='0' && !ui_menu_visible() && !fe_jukebox() && !bind_uses_game_key(vk) &&
                 !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
                 if (!repeat) {

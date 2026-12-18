@@ -62,3 +62,6 @@ recomp/music_*/
 /*.log
 /*.exe
 /haoh.hdm
+/*.ground
+/*.wood
+/recomp/runtime/grass_roots.h

@@ -140,6 +140,8 @@ float4 resolve(uint c16) {
 float4 premul(float4 c) { return float4(c.rgb * c.a, c.a); }
  )"
 #include "sun_shader.h"
+#include "deck_shader.h"
+#include "courtyard.h"
 R"(
 float4 shade(VO i) {
     uint palOffset = i.q.x & 0xffffu, colorIndex = i.q.x >> 16;
@@ -288,6 +290,17 @@ float4 ps(VO i) : SV_Target {
         if((i.q.y&32)==0 && !texel(i.q.y&15,(i.q.y&16)!=0,(int)(i.a.y*1024),(int)(i.a.x*1024)))discard;
         return float4(density(i.height),0,0,1);
     }
+    if(i.n.w>6.5){
+        bool maple=(i.q.x&65535u)==0x470u;
+        float3 leaf=maple?resolve(0x474u).rgb:resolve(0x45bu).rgb*float3(1.,1.23,1.);
+        float3 tip=maple?resolve(0x471u).rgb:resolve(0x45au).rgb*float3(1.36,1.67,1.7);
+        float3 rgb=lerp(leaf*.28,tip,saturate(i.a.x))*i.a.y;
+        if(scene>0)rgb=lightSurface(rgb,float3(0,.98,.19),2,rcp(max(i.pos.w,1e-6)),0);
+        if(lamp.w>0)rgb=receive(rgb,i.pos.xy,i.height);
+        return inAir(float4(saturate(rgb),1),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
+    }
+    if(i.n.w>4.5)return inAir(courtyard(i),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
+    if(i.n.w>3.5)return inAir(planks(i),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
     if(lamp.w>0 && i.n.w>2.5)discard;
     float4 c = shade(i);
     if(scene>0 && i.n.w>0 && i.n.w<2.5 && c.a>.99)
@@ -463,9 +476,11 @@ void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
 #include "gekko_d3d.h"
 #include "haoh_draw.h"
 #include "plane_pass.h"
+#include "deck_loader.h"
 #include "air_profiles.h"
 
 void release_all() {
+    oak::reset();
     shadeplane::reset();
     haoh::reset();
     gekko_pass::clear();
@@ -758,6 +773,13 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     const unsigned arenaID=sun::allowed()?hw_read8(0x8006a30du):0;
     const bool torii=arenaID==3 && ntri && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==6;});
     const bool woodBridge=arenaID==10 || arenaID==14;
+    oak::Material* material=woodBridge ? &oak::bridge : arenaID==3 ? (torii?&oak::torii:&oak::yard) : nullptr;
+    unsigned surfaceID=0;
+    if(material && sun::wood() && L.arena && L.enable3d && !netplay_active() && material->ensure())
+        surfaceID=woodBridge?4:torii?6:5;
+    if(surfaceID && plane::picture.axes){
+        memcpy(c.boardAxis,plane::picture.right,3*sizeof(float)); c.boardAxis[3]=1;
+    }
     if ((sun::enabled() || sun::airOn()) && L.arena && L.enable3d && !netplay_active()) {
         const unsigned frame=hw_frame_number();
         const int stage=hw_read8(0x8006a30du);
@@ -781,10 +803,17 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     g_ctx->ClearRenderTargetView(g_rtv_ms, clear0);
     g_ctx->ClearDepthStencilView(g_dsv_ms, D3D11_CLEAR_DEPTH, 1.0f, 0);
     if (L.enable3d && ntri) {
+        const bool planted=sun::wood() && L.arena && !netplay_active() && (arenaID==2 || surfaceID==5);
+        unsigned deckTriangles=0, grassTriangles=0;
         std::vector<GpuVert> verts(ntri * 3);
         for (size_t i = 0; i < ntri; i++) {
             const HdTri& t = tris[i];
             if(t.texIndex==0xff)continue;
+            if(t.surface==8 && planted)continue;
+            if(t.surface==7){
+                if(!planted)continue;
+                ++grassTriangles;
+            }
             const uint32_t flags = (t.flat ? 1u : 0u) | (t.tex4bpp ? 2u : 0u) | (t.blend ? 4u : 0u)
                                    | (t.arc_phase ? 8u : 0u) | (arc_reversed(t.arc_phase) || koyoku::active(t.arc_phase) ? 16u : 0u)
                                    | (arc_end(t.arc_phase)>700.f || blade::active(t.arc_phase) ? 32u : 0u)
@@ -809,14 +838,18 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                 // the finisher pose (1..7), zero for all other strips.
                 p2=seiko::active(t.arc_phase) ? t.arc_phase-seiko::first+1 : 0;
             }
-            const float surface=t.surface>=4?2.f:t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
+            const bool deck=surfaceID && t.surface==surfaceID && !t.echo && !t.effect_alpha && !t.arc_phase;
+            if(deck)++deckTriangles;
+            const float surface=t.surface==7?7.f:t.surface>=4?(deck?float(t.surface):2.f):t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
             for (int k = 0; k < 3; k++) {
                 const HdVert& v = t.v[k];
                 // Flat polygons interpolate z linearly in screen space (MAME): use w = 1.
                 const float w = t.flat ? 1.0f : (v.w > 1e-6f ? v.w : 1e-6f);
-                verts[i * 3 + k] = {v.x, v.y, v.z, w, v.s, v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, v.nx,v.ny,v.nz,surface, p0, p1, p2, p3};
+                verts[i * 3 + k] = {v.x, v.y, v.z, w, deck?v.boardU:v.s, deck?v.boardV:v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, v.nx,v.ny,v.nz,surface, p0, p1, p2, p3};
             }
         }
+        static const bool reportDeck=std::getenv("SS64_SUN_LOG")!=nullptr;
+        if(reportDeck)fprintf(stderr,"[deck] frame %u active %d triangles %u surface %u grass %u\n",hw_frame_number(),int(surfaceID!=0),deckTriangles,surfaceID,grassTriangles);
         bool hdCaster=false;
         if(c.lamp[3]>0){
             auto& shot=plane::picture;
@@ -851,6 +884,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
 
         if(c.lamp[3]>0)shadeplane::render(tris,ntri,c,vp,UINT(verts.size()-ntri*3),hdCaster);
+        if(deckTriangles){g_ctx->PSSetShaderResources(4,1,&material->srv);g_ctx->PSSetSamplers(4,1,&material->sampler);}
         // Draw in order, one call per run of triangles sharing a clip rectangle and blend mode.
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
@@ -893,6 +927,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         gekko_pass::draw(jets,x0,sx,sy,rw);
         ID3D11ShaderResourceView* none[3] = {};
         g_ctx->PSSetShaderResources(0, 3, none);
+        if(deckTriangles)g_ctx->PSSetShaderResources(4,1,none);
     }
     g_ctx->OMSetBlendState(g_bs_off, nullptr, 0xffffffff);
     if (g_rt_samples > 1) g_ctx->ResolveSubresource(g_rt_res, 0, g_rt_ms, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
