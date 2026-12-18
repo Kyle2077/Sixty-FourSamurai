@@ -16,6 +16,8 @@
 #include "trail_opacity.h"
 #include "frontend/settings.h"
 #include "savestate.h"
+#include "netplay.h"
+#include <tuple>
 
 #include <algorithm>
 #include <cmath>
@@ -532,6 +534,7 @@ static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float 
 }
 
 #include "ukyo_echo.h"
+#include "ss60.h"
 
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
@@ -832,6 +835,8 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
     const u8 wing=effects?koyoku_mesh::select(threeDOffset,address,size,packet[1]):0;
     const auto* dye=effects?blade_mesh::select(threeDOffset,address,size):nullptr;
     const bool ribbon=sweep || rising || curved || (trail && trail->ribbon());
+    ss60::start(hw_frame_number());
+    const auto half=ss60::prepare(threeDOffset,packet[1],objectMatrix,int(mount));
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
         if ((uint64_t)address[k] * 3 >= m_vertsrom.size()) { g_bad_geometry++; continue; }
@@ -995,6 +1000,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 for(int v=0;v<3;++v)koyoku_mesh::expand(currentPoly.vert[v],wing);
             }
             if (echo && !currentPoly.arc) ukyo::capture(*echo, currentPoly, packet[1], m_modelViewMatrix);
+            if(half.draw) ss60::project(half,currentPoly,packet[1]);
             float cullRay[4], cullNorm[4];
             vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
             normalize(cullRay);
@@ -1183,7 +1189,11 @@ extern "C" void video3d_clear(void) {
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
 void video3d_hd_snapshot(void) {
-    g_hd_frame = g_hd_tris;
+    const bool mid = ss60::present();
+    g_hd_frame = mid ? ss60::tris : g_hd_tris;
+    static const bool log = getenv("SAMS_INTERPOLATION_LOG") != nullptr;
+    if (log && g_game.interpolate_fight)
+        fprintf(stderr, "[interpolation] %u %s %zu triangles\n", hw_frame_number(), mid ? "mid" : "native", g_hd_frame.size());
     gekko::picture=gekko::pending;
     if (arc_active) std::stable_partition(g_hd_frame.begin(),g_hd_frame.end(),
         [](const HdTri& t) { return !t.arc_phase && !t.effect_alpha; });

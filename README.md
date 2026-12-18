@@ -4,13 +4,14 @@
 
 ## SS64 integrated edition
 
-This fork adds three independently reviewable changes to the first game.
+This fork adds four independently reviewable changes to the first game.
 
 - **Visual effects** adds weapon trails, character afterimages, translucent smoke, fire and water, and new water pillars. Display has separate switches for **Enhanced visual effects** and **Sogetsu water replacement**. Both default to on. Disabling the first switch suspends the second and preserves its setting. Use Enhanced graphics for afterimages and water pillars. The + and - keys change trail opacity in five percentage point steps.
 - **Controls** adds four remappable button combinations. The optional offline Rules setting changes the super input for Haohmaru, Genjuro and Ukyo from 4632+AB to 236+BC and updates the move list.
 - **Offline gameplay** extends hitstun on confirmed follow-ups for Haohmaru's AA into B and Slash Genjuro's three-stage attack. The latter retains a matched diagonal when Genjuro crosses sides during the second hit.
+- **60 FPS fights** interpolates 3D poses during offline play in Enhanced graphics mode. It starts on for new SS64 player profiles. Existing settings are respected. Use **Game → 60 FPS fights (experimental)** to toggle it. Combat timing stays the same, and full poses appear one refresh later.
 
-The three branches are [visual effects](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/visual-effects), [controls](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/controls) and [gameplay](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/gameplay). The integrated branch combines all three. The master branch tracks upstream.
+The four branches are [visual effects](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/visual-effects), [controls](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/controls), [gameplay](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/gameplay) and [60 FPS fights](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-60fps). The integrated branch combines all four. The master branch tracks upstream.
 
 ### Building this branch on Windows
 
@@ -151,7 +152,7 @@ keyboard. The game pauses while the menu is open. Q / E or the shoulder buttons 
 | **Display** | Window, borderless or exclusive full screen, window size, monitor, picture shape (4:3, stretch, whole-number scale, widescreen), widescreen HUD placement, enhanced or original graphics, quality, screen filter, frame pacing, frame-rate counter, graphics card |
 | **Audio** | Volume, mute, soundtrack (System Audio, Original (CD), Arranged), music file volume, character themes in Arcade Mode |
 | **Controls** | Control scheme (Standard or Custom), any key or button for each control (up to three per control), what each stick does, stick dead zone, restore defaults |
-| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights (Warriors Rage, experimental), practice options, the debug menu and animation viewer |
+| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights (experimental), practice options, the debug menu and animation viewer |
 | **Rules** | The arcade's operator settings, where the game has them in the menu: difficulty, attack power, timer speed, continue, blood, move commands on screen, demo sound |
 | **Moves** | The move list for either player's character, in English or Japanese |
 | **Online** | Host or join an online game, input delay, this PC's address |
@@ -184,8 +185,11 @@ The screenshot, pause and frame-advance keys can be changed in `controls.ini`.
   the darker lines.
 - **Frame pacing:** *Arcade speed* runs at the board's own 59.43 Hz. *Display vsync* is smoother on 60 Hz
   screens but about 1% fast.
-- **60 FPS fights:** Warriors Rage's fights can also run at 60 updates a second instead of 30 (Game page,
-  experimental, offline only).
+- **60 FPS fights** (Game page, experimental, offline only):
+  In *Samurai Shodown 64*, choose *Enhanced* graphics to see an intermediate 3D pose between updates.
+  The game keeps its original input and combat timing. Full poses appear one refresh later (about 17 ms).
+  Fast turns and camera cuts can still look abrupt. In *Warriors Rage*, the game itself runs fights at
+  60 updates a second instead of 30.
 
 ## Sound and music
 
