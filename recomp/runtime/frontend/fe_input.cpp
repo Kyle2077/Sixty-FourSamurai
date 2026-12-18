@@ -659,7 +659,7 @@ static void save(const Bindings* b, const char* path) {
                "#   (select, other and guard are not used by this game.)\n"
                "# scheme: standard or custom. The _pad and _stick lines are the custom layout.\n"
                "# left_stick / right_stick: attacks (= works as the arcade stick) or off.\n"
-               "# Fixed: Esc / Tab menu, F2 Test, 9 Service, F11 or Alt+Enter full screen.\n\n", g_game.title);
+               "# Fixed: Esc / Tab menu, F2 Test, Shift+9 Service, F11 or Alt+Enter full screen.\n\n", g_game.title);
     else fprintf(f, "# Buriki One controls (also editable in the in-game menu: Controls).\n"
                "# Keys: A-Z 0-9 up down left right space enter shift ctrl alt num0-num9 f1 ... or vkXX (hex), or none\n"
                "# Controller buttons: A B X Y LB RB LT RT START BACK LS RS DUP DDOWN DLEFT DRIGHT NONE;\n"
@@ -668,7 +668,7 @@ static void save(const Bindings* b, const char* path) {
                "#   select and other are the same two buttons on the game's other screens (confirm).\n"
                "# scheme: modern, classic, buttons or custom. The _pad and _stick lines are the custom layout.\n"
                "# left_stick / right_stick, in a fight: moves (steps left and right), attacks, or off.\n"
-               "# Fixed: Esc / Tab menu, F2 Test, 9 Service, F11 or Alt+Enter full screen.\n\n");
+               "# Fixed: Esc / Tab menu, F2 Test, Shift+9 Service, F11 or Alt+Enter full screen.\n\n");
     for (int pl = 0; pl < 2; pl++) {
         fprintf(f, "p%d_scheme = %s\n", pl + 1, std_controls() ? (b->scheme[pl] == SCHEME_CUSTOM ? "custom" : "standard")
                                                         : k_scheme_names[b->scheme[pl] % SCHEME_COUNT]);
@@ -839,7 +839,7 @@ void fe_read_host(bool p[2][10], bool* service, bool* test) {
         if (focused) {
             for (int pl = 0; pl < 2; pl++)
                 for (int i = 0; i < FB_COUNT; i++) raw[pl][i] = key(g_b.key[pl][i]);
-            *service = key('9');
+            *service = key('9') && (std::strcmp(g_game.rom_folder,"sams64") || key(VK_SHIFT));
             *test = key(VK_F2);
         }
         const bool fight = hw_fight_in_progress();

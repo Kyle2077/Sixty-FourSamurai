@@ -105,7 +105,12 @@ static void project(const View& v, const polygon& p, u16 flags) {
                 l=std::clamp(-vecDotProduct(normal,m_lightVector)*m_lightStrength*16384.0f,0.0f,255.0f);
             }
         }
-        clip[i]={c[0],c[1],c[2],c[3],{a.texCoords[0],a.texCoords[1],l,0,0}};
+        vecmatmul4(normal,v.mv,a.normal);
+        clip[i]={c[0],c[1],c[2],c[3],{a.texCoords[0],a.texCoords[1],l,normal[0],normal[1],normal[2]}};
+        if(p.surface>=4 && p.surface<=6){
+            clip[i].p[6]=(p.bx+32768.f*a.worldCoords[2])/3240.f;
+            clip[i].p[7]=(p.bz+32768.f*a.worldCoords[0])/(p.surface==4?1620.f:3240.f);
+        }
     }
     HdVert h[10];
     const int n=project_hd(h,clip,3,g_view_offx,g_view_offy);

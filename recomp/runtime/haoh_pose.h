@@ -29,7 +29,7 @@ static bool push(u32 id,u16 flags,const float* obj,const ss60::View& half) {
           m[1]*sx,m[5]*sy,m[9]*sz,m[13],
           m[2]*sx,m[6]*sy,m[10]*sz,m[14],
           p[0],p[5],p[8],p[9],p[10],p[14],g_view_offx,g_view_offy,float(pal)};
-        static_assert(sizeof(t.v)==sizeof(data));
+        static_assert(sizeof(t.v)>=sizeof(data));
         memcpy(t.v,data,sizeof(data));list.push_back(t);
     };
     float mv[16];

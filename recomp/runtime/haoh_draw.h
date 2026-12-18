@@ -89,7 +89,7 @@ bool ensure(){
 }
 void draw(const HdTri& t,const HdTri* upper){
     const Mesh mesh=library().find(t.palOffset);if(!mesh.n)return;
-    float pose[36]{};memcpy(pose,t.v,sizeof(t.v));
+    float pose[36]{};memcpy(pose,t.v,21*sizeof(float));
     if(upper && (t.palOffset==0x130bfb||t.palOffset==0x130be6) &&
        upper->palOffset+7==t.palOffset && upper->colorIndex==t.colorIndex){
         memcpy(pose+24,upper->v,12*sizeof(float));pose[21]=1;

@@ -462,6 +462,32 @@ static void keyboard(void) {
             for (int i = 0; i < HOT_COUNT && !hot; i++)
                 if (bind_hotkey(i) && vk == bind_hotkey(i)) { fe_hotkey(i, repeat); hot = true; }
             if (hot) continue;
+            if (vk=='9' && GetKeyState(VK_SHIFT)>=0 && !ui_menu_visible() && !fe_jukebox() &&
+                !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
+                if(!repeat){
+                    if(!g_settings.enhanced)ui_toast("Enable Enhanced graphics with F9 first");
+                    else {
+                        g_settings.stage_air=!g_settings.stage_air;
+                        apply(1);
+                        ui_toast(g_settings.stage_air?"Atmosphere ON":"Atmosphere OFF");
+                        fe_log("Atmosphere %s",g_settings.stage_air?"ON":"OFF");
+                    }
+                }
+                continue;
+            }
+            if (vk=='0' && !ui_menu_visible() && !fe_jukebox() && !bind_uses_game_key(vk) &&
+                !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
+                if (!repeat) {
+                    if (!g_settings.enhanced) ui_toast("Enable Enhanced graphics with F9 first");
+                    else {
+                        g_settings.stage_lighting=!g_settings.stage_lighting;
+                        apply(1);
+                        ui_toast(g_settings.stage_lighting ? "Lighting + Shadows ON" : "Lighting + Shadows OFF");
+                        fe_log("Lighting %s",g_settings.stage_lighting?"ON":"OFF");
+                    }
+                }
+                continue;
+            }
             const bool plus = vk == VK_OEM_PLUS || vk == VK_ADD;
             const bool minus = vk == VK_OEM_MINUS || vk == VK_SUBTRACT;
             if ((plus || minus) && g_settings.enhanced_visual_effects && !ui_menu_visible() && !fe_jukebox() &&

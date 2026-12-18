@@ -39,7 +39,7 @@
 // before is kept as <game>.old.log); a fatal error or
 // crash shows a message box.
 //
-// Window keys: Tab / Esc menu (or Back + Start on a pad), Alt+Enter / F11 full screen, F2 Test, 9 Service.
+// Window keys: Tab / Esc menu (or Back + Start on a pad), Alt+Enter / F11 full screen, F2 Test, Shift+9 Service.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -183,6 +183,9 @@ static void start_profiler() {
 
 int main(int argc, char** argv) {
     bool start_viewer = false;
+    int light_demo=0;
+    bool torii_demo=false, trap_demo=false;
+    const char* zone_selection=nullptr;
 #ifdef _WIN32
     log_to_file_if_no_console();
     g_fatal_hook = fatal_box;
@@ -216,6 +219,15 @@ int main(int argc, char** argv) {
         else if (arg("--scale")) g_video_cfg.scale = atoi(argv[++i]);
         else if (arg("--dump-dir")) g_video_cfg.dump_dir = argv[++i];
         else if (arg("--dump-every")) g_video_cfg.dump_every = (uint32_t)atoi(argv[++i]);
+        else if (arg("--light-stage")) {
+            const char* name=argv[++i];
+            torii_demo=!strcmp(name,"torii");
+            trap_demo=!strcmp(name,"trapdoor");
+            zone_selection=trap_demo || !strcmp(name,"hanzo")?"6244":
+                !strcmp(name,"clock")?"6266":!strcmp(name,"inn")?"624":
+                !strcmp(name,"fogbridge")?"4444":!strcmp(name,"shrine")?"66":nullptr;
+            light_demo=zone_selection || !strcmp(name,"maple")?100:torii_demo?-2:!strcmp(name,"snow")?2:!strcmp(name,"dusk")?-4:!strcmp(name,"night")?-2:0;
+        }
         else if (arg("--input-script")) input_set_script(argv[++i]);
         else if (arg("--wav")) cfg.wav_path = argv[++i];
         else if (!strcmp(argv[i], "--jukebox")) jukebox_set_mode(true, nullptr);
@@ -298,12 +310,38 @@ int main(int argc, char** argv) {
         }
     }
     hw_boot(&g_ctx);
+    // Optional shortcuts for direct local two-player inspection. The last
+    // scheduled press ends at frame 2436 or 3010 for the torii. Live controls stay available.
+    if (netplay || input_scripted() || start_viewer || jukebox_active() || std::strcmp(g_game.rom_folder,"sams64")) light_demo=0;
+    if (light_demo) {
+        for(int p=0;p<2;p++){
+            input_schedule_press(1300+p*10,p,9,6);
+            input_schedule_press(1400+p*50,p,8,6);
+            input_schedule_press(1700,p,4,6);
+            input_schedule_press(1800,p,4,6);
+            for(int f=zone_selection?2190:2130;f<=(zone_selection?2530:2430);f+=100)input_schedule_press(f,p,4,6);
+        }
+        for(int i=0;i<(light_demo==100?0:std::abs(light_demo));++i)
+            input_schedule_press(1930+24*i,1,light_demo>0?3:2,6);
+        if(zone_selection){
+            for(int j=0;zone_selection[j];++j){
+                const char digit=zone_selection[j];
+                input_schedule_press(1510+18*j,1,digit=='4'?2:digit=='6'?3:1,6);
+            }
+        }
+        if(torii_demo || trap_demo){
+            for(int p=0;p<2;++p)input_schedule_press(2810,p,3,178);
+            input_schedule_press(3000,0,4,10);
+            input_schedule_press(3000,0,5,10);
+        }
+    }
     // Running the start-up unseen (video_set_turbo): jukebox mode up to the board being ready, --start-viewer up
     // to the viewer, otherwise the "Skip the start-up" setting. Only with a window and not in scripted tests.
     if (!g_video_cfg.headless && !fe.test_keys && !fe.menu_test && !input_scripted()) {
         uint32_t until = 0;
         if (jukebox_active()) until = jukebox_ready_frame();
         else if (start_viewer && g_game.start_viewer) until = g_game.start_viewer();
+        else if (light_demo) until=(torii_demo || trap_demo)?3420:2860;
         else if (g_settings.skip_boot) until = g_game.boot_frames;
         if (until) video_set_turbo(until);
     } else if (start_viewer && g_game.start_viewer) {

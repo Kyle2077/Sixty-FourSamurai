@@ -10,11 +10,14 @@ struct HdVert {
     float z;        // depth 0..1 (MAME window z; smaller = nearer, depth test is "less")
     float w;        // clip-space w (> 0 after clipping), for perspective-correct interpolation
     float s, t;     // texture coordinates (0..1 per 1024 texels, before scroll/page math)
+    float nx, ny, nz;  // interpolated in camera space
+    float boardU,boardV;  // stage-space UVs, independent of the native UVs
     float light;    // lighting value 0..255 (selects one of 16 brightness palettes: light / 16)
 };
 
 struct HdTri {
     HdVert v[3];
+    uint8_t surface;  // 0 exempt, 1 fighters, 2 environment, 3 native shadow, 4 deck, 5 yard, 6 stone, 7 grass, 8 card, 9 platform edge, 10 distant bridge
     uint8_t flat;          // 1 = flat shaded (no texture, no light): colour = palOffset + colorIndex
     uint8_t tex4bpp, texIndex, blend, arc_phase; // 0 = ordinary polygon
     uint8_t echo, echo_alpha, effect_alpha, gekko_side;

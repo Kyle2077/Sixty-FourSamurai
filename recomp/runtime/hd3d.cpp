@@ -10,6 +10,7 @@
 #define NOMINMAX
 #endif
 #include "hd3d.h"
+#include "video.h"
 #include "gekko_frame.h"
 #include "../../preview/water/jet.h"
 #include "../../preview/water/material.h"
@@ -18,6 +19,9 @@
 #include "trail_opacity.h"
 #include "frontend/settings.h"
 #include "hw.h"
+#include "netplay.h"
+#include "sun.h"
+#include "plane_capture.h"
 #include "video_layers.h"
 #include "frontend/hd_hook.h"
 
@@ -71,6 +75,7 @@ ID3D11SamplerState* g_samp_linear_clamp = nullptr;
 struct GpuVert {
     float x, y, z, w;          // buffer px, depth, clip w
     float s, t, light, pad;
+    float nx,ny,nz,surface;
     uint32_t p0, p1, p2, p3;   // packed per-triangle parameters (see shader)
 };
 
@@ -81,21 +86,35 @@ struct Consts {
     float lay_m, lay_w;        // 2D layer textures: column of screen x = 0, texture width
     float mame_blend;          // 1: MAME's translucency (env BURIKI_MAME_BLEND_DEPTH), blended with the 2D picture
     uint32_t mode2d;           // 0 the screen filter (smooth_2d), 1 sharp, 2 bilinear, 3 smooth scaling, 4 smoothed edges
-    float trail_scale, padding[3];
+    float trail_scale, scene, roundIndex, casting;
+    float nativeSun[4],floorPlane[4],viewProj[4],lamp[4],invTarget[4],boardAxis[4];
+    float haze[4],mistBand[4],glow[4],airDir[4],zone[4];
 };
 
 const char* kShader3D = R"(
 Texture2DArray<uint> rom : register(t0);
 Texture2D<float4> pal : register(t1);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale; };
-struct VI { float4 p : POS; float4 a : ATTR; uint4 q : PARAMS; };
-struct VO { float4 pos : SV_Position; float4 a : ATTR; nointerpolation uint4 q : PARAMS; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
+)"
+#include "air_shader.h"
+R"(
+struct VI { float4 p : POS; float4 a : ATTR; float4 n : NORMAL; uint4 q : PARAMS; };
+ )"
+#include "plane_shader.h"
+R"(
+struct VO { float4 pos : SV_Position; float height : TEXCOORD6; float eyeZ : TEXCOORD7; float4 a : ATTR; float4 n : NORMAL; nointerpolation uint4 q : PARAMS; };
 VO vs(VI i) {
     VO o;
     float w = i.p.w;
     float nx = (i.p.x / 256.0 - 1.0) / wide, ny = 1.0 - i.p.y / 256.0;
     o.pos = float4(nx * w, ny * w, i.p.z * w, w);
-    o.a = i.a;
+    o.height=0; o.eyeZ=w;
+    if(casting>0)o.pos=castPoint(i.p.xyz,o.height);
+    else if((lamp.w>0 || airDir.w>0) && (i.n.w==2 || i.n.w>=4)){
+        float3 eye=float3((float2(nx*wide,ny)+viewProj.zw)*w/viewProj.xy,-w);
+        o.height=dot(floorPlane,float4(eye,1));
+    }
+    o.a = i.a; o.n=i.n;
     o.q = i.q;
     return o;
 }
@@ -119,6 +138,9 @@ float4 resolve(uint c16) {
 // The 3D target holds premultiplied colour (rgb already times alpha): anti-aliasing resolves an edge pixel to the
 // polygon's colour times its coverage (the target is cleared to 0, 0, 0, 0), and the composite adds it as such.
 float4 premul(float4 c) { return float4(c.rgb * c.a, c.a); }
+ )"
+#include "sun_shader.h"
+R"(
 float4 shade(VO i) {
     uint palOffset = i.q.x & 0xffffu, colorIndex = i.q.x >> 16;
     uint flags = i.q.y >> 24;
@@ -218,6 +240,8 @@ float4 shade(VO i) {
     uint sub = (pageSmall & 0xc000u) >> 14;
     float hoff = (float)((pageSmall & 0x3f80u) >> 7), voff = (float)(pageSmall & 0x7fu);
     float maskx = (float)(i.q.w & 0xffffu), masky = (float)(i.q.w >> 16);
+    // Use the unlit bank for opaque fighters, retaining native flashes and palette swaps.
+    if(scene>0 && i.n.w>.5 && i.n.w<1.5) rC=0;
     uint lightval = (uint)(rC / 16.0);
     uint lightbits = (lightval & 15u) << 12;
     if (!smooth_tex) {
@@ -260,7 +284,16 @@ float4 shade(VO i) {
     return premul(float4(rgb, blend ? 0.5 : 1.0));
 }
 float4 ps(VO i) : SV_Target {
+    if(casting>0){
+        if((i.q.y&32)==0 && !texel(i.q.y&15,(i.q.y&16)!=0,(int)(i.a.y*1024),(int)(i.a.x*1024)))discard;
+        return float4(density(i.height),0,0,1);
+    }
+    if(lamp.w>0 && i.n.w>2.5)discard;
     float4 c = shade(i);
+    if(scene>0 && i.n.w>0 && i.n.w<2.5 && c.a>.99)
+        c.rgb=lightSurface(c.rgb,i.n.xyz,i.n.w,rcp(max(i.pos.w,1e-6)),i.a.z);
+    if(lamp.w>0 && i.n.w>1.5 && c.a>.99)c.rgb=receive(c.rgb,i.pos.xy,i.height);
+    if(i.n.w>1.5 && i.n.w<2.5 && i.a.w==0)c=inAir(c,i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
     // Negative w is a textured effect, without the echo's blue tint.
     if (i.a.w < 0.0) return c * (-i.a.w);
     if (i.a.w > 0.0) {
@@ -281,7 +314,10 @@ Texture2D<float4> over4 : register(t4);
 SamplerState sp : register(s0);
 SamplerState sl : register(s1);
 SamplerState slc : register(s2);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
+)"
+#include "air_shader.h"
+R"(
 // The in-front layer over what's behind it: its alpha says how (1 opaque, 0.75 a 50% blend, 0.5 additive, 0 nothing).
 float3 over_mix(float3 col, float4 o) {
     if (o.a > 0.875) return o.rgb;
@@ -330,6 +366,14 @@ float4 ps(VO i) : SV_Target {
         b = 0;
         [unroll] for (int n = 0; n < 4; n++) b += w[n] * (mode2d == 4 ? tap(below4, i0 + int2(n & 1, n >> 1), k) : tap(below, i0 + int2(n & 1, n >> 1), k)).rgb;
     }
+    if(scene>0){
+        float3 sky=scene==10 ? float3(1.09,.96,.84) : scene==3 ? float3(.82,.88,1.09) :
+                   scene==15 ? float3(.95,1.01,1.07) : float3(1.02,1.01,.98);
+        if(roundIndex>=1 && scene==10)sky=float3(.91,1.01,.97);
+        if(roundIndex>=1 && scene==3)sky=float3(.69,.76,.89);
+        b=saturate(b*sky);
+    }
+    if(haze.w>0)b=distantAir(b,float2(2*uv.x-1,1-2*uv.y));
     float3 col = b;
     if (enable3d > 0.5) {
         // MAME: 3D buffer row = picture line * 512/448, column = x + xscroll (wrapping at 512)
@@ -418,8 +462,11 @@ void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
 
 #include "gekko_d3d.h"
 #include "haoh_draw.h"
+#include "plane_pass.h"
+#include "air_profiles.h"
 
 void release_all() {
+    shadeplane::reset();
     haoh::reset();
     gekko_pass::clear();
     release(g_srv_rom); release(g_tex_rom); release(g_srv_pal); release(g_tex_pal);
@@ -468,9 +515,10 @@ bool init_once() {
     D3D11_INPUT_ELEMENT_DESC il[] = {
         {"POS", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"ATTR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"PARAMS", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"NORMAL", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"PARAMS", 0, DXGI_FORMAT_R32G32B32A32_UINT, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    if (FAILED(g_dev->CreateInputLayout(il, 3, b->GetBufferPointer(), b->GetBufferSize(), &g_il3d))) return false;
+    if (FAILED(g_dev->CreateInputLayout(il, 4, b->GetBufferPointer(), b->GetBufferSize(), &g_il3d))) return false;
     release(b);
     b = compile(kShader3D, "ps", "ps_5_0");
     if (!b || FAILED(g_dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &g_ps3d))) return false;
@@ -706,7 +754,24 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     if (mode2d > 4) mode2d = 0;
     if (mode2d == 4 && !ensure_upscale()) mode2d = 3;   // (no memory for the 4x layers: smooth scaling without them)
     Consts c = {(float)vw, (float)vh, (float)L.xscroll, L.enable3d ? 1.0f : 0.0f, L.palbase, 1u, (uint32_t)(fe_setting_filter() == 1), wide,
-                (float)L.margin, (float)HD_LAYER_MAX_W, mame_blend() ? 1.0f : 0.0f, mode2d, trail_opacity::factor(), {}};
+                (float)L.margin, (float)HD_LAYER_MAX_W, mame_blend() ? 1.0f : 0.0f, mode2d, trail_opacity::factor(),0,0,0};
+    const unsigned arenaID=sun::allowed()?hw_read8(0x8006a30du):0;
+    const bool torii=arenaID==3 && ntri && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==6;});
+    const bool woodBridge=arenaID==10 || arenaID==14;
+    if ((sun::enabled() || sun::airOn()) && L.arena && L.enable3d && !netplay_active()) {
+        const unsigned frame=hw_frame_number();
+        const int stage=hw_read8(0x8006a30du);
+        c.scene=stage ? float(stage) : 32.0f;
+        if(frame-sun::stamp<8) memcpy(c.nativeSun,sun::light,sizeof(c.nativeSun));
+        shadeplane::prepare(c,rw,rh);
+        if(sun::airOn())air::set(c,L,arenaID,torii);
+        if(!sun::enabled())c.scene=0;
+        static const bool log=std::getenv("SS64_SUN_LOG")!=nullptr;
+        if(log)fprintf(stderr,"[air] %u stage=%d torii=%d extinction=%.1f low=%.1f dir=%.2f %.2f %.2f view=%.2f %.2f\n",frame,stage,int(torii),c.haze[3],c.mistBand[1],c.airDir[0],c.airDir[1],c.airDir[2],c.viewProj[0],c.viewProj[1]);
+        if(log)fprintf(stderr,"[area] %u stage=%d ceiling=%d garden=%d casters=%zu backup=%zu\n",frame,stage,int(c.zone[0]),int(c.zone[1]),plane::picture.body.size(),plane::picture.backup.size());
+        if(log)fprintf(stderr,"[plane] frame=%u round=%d native=%zu offset=%.5f lamp=%.2f %.2f %.2f alpha=%.2f\n",frame,int(c.roundIndex)+1,plane::picture.body.size(),c.floorPlane[3],c.lamp[0],c.lamp[1],c.lamp[2],c.lamp[3]);
+        if(log)fprintf(stderr,"[sun] %u scene %d L %.3f %.3f %.3f power %.4f\n",frame,stage,c.nativeSun[0],c.nativeSun[1],c.nativeSun[2],c.nativeSun[3]);
+    }
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &c, sizeof(c)); g_ctx->Unmap(g_cb, 0); }
 
@@ -726,7 +791,9 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                                    | (arc_end(t.arc_phase)>735.f || blade::thin(t.arc_phase) ? 64u : 0u)
                                    | (custom_palette(t.arc_phase) ? 128u : 0u);
             const uint32_t p0 = (t.palOffset & 0xffff) | (custom_palette(t.arc_phase) ? (arc_color(t.arc_phase)<<24) : 0u) | ((t.arc_phase ? (uint32_t)(arc_opacity(t.arc_phase)*255.f+.5f) : (uint32_t)t.colorIndex) << 16);
-            const uint32_t p1 = t.texPageSmall | ((uint32_t)(t.texIndex & 15) << 16) | (flags << 24);
+            // Bits 20-21 are outside the page index and the blend flags.
+            const unsigned part=woodBridge ? (t.surface==10?2u:(t.surface==4 || t.surface==9)?1u:0u) : 0u;
+            const uint32_t p1 = t.texPageSmall | (part<<20) | ((uint32_t)(t.texIndex & 15) << 16) | (flags << 24);
             uint32_t p2 = t.texscrollx | ((uint32_t)t.texscrolly << 16);
             uint32_t p3 = t.tex_mask_x | ((uint32_t)t.tex_mask_y << 16);
             if(blade::active(t.arc_phase)){
@@ -742,12 +809,20 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                 // the finisher pose (1..7), zero for all other strips.
                 p2=seiko::active(t.arc_phase) ? t.arc_phase-seiko::first+1 : 0;
             }
+            const float surface=t.surface>=4?2.f:t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
             for (int k = 0; k < 3; k++) {
                 const HdVert& v = t.v[k];
                 // Flat polygons interpolate z linearly in screen space (MAME): use w = 1.
                 const float w = t.flat ? 1.0f : (v.w > 1e-6f ? v.w : 1e-6f);
-                verts[i * 3 + k] = {v.x, v.y, v.z, w, v.s, v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, p0, p1, p2, p3};
+                verts[i * 3 + k] = {v.x, v.y, v.z, w, v.s, v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, v.nx,v.ny,v.nz,surface, p0, p1, p2, p3};
             }
+        }
+        bool hdCaster=false;
+        if(c.lamp[3]>0){
+            auto& shot=plane::picture;
+            hdCaster=!shot.backup.empty() && g_settings.hd_characters && haoh::ensure();
+            shadeplane::append(verts,shot.body);
+            if(!hdCaster)shadeplane::append(verts,shot.backup);
         }
         const size_t bytes = verts.size() * sizeof(GpuVert);
         if (bytes > g_vb_cap) {
@@ -775,6 +850,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
         g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
 
+        if(c.lamp[3]>0)shadeplane::render(tris,ntri,c,vp,UINT(verts.size()-ntri*3),hdCaster);
         // Draw in order, one call per run of triangles sharing a clip rectangle and blend mode.
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
@@ -815,8 +891,8 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             start = end;
         }
         gekko_pass::draw(jets,x0,sx,sy,rw);
-        ID3D11ShaderResourceView* none[2] = {nullptr, nullptr};
-        g_ctx->PSSetShaderResources(0, 2, none);
+        ID3D11ShaderResourceView* none[3] = {};
+        g_ctx->PSSetShaderResources(0, 3, none);
     }
     g_ctx->OMSetBlendState(g_bs_off, nullptr, 0xffffffff);
     if (g_rt_samples > 1) g_ctx->ResolveSubresource(g_rt_res, 0, g_rt_ms, 0, DXGI_FORMAT_B8G8R8A8_UNORM);

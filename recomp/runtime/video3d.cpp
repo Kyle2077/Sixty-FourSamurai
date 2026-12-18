@@ -10,6 +10,8 @@
 #include "game.h"
 #include "video.h"
 #include "hd3d.h"
+#include "sun.h"
+#include "plane_capture.h"
 #include "normal_stroke.h"
 #include "gekko_frame.h"
 #include "koyoku_profile.h"
@@ -19,6 +21,7 @@
 #include "netplay.h"
 extern bool haoh_has_block(uint32_t);
 #include <tuple>
+#include <array>
 
 #include <algorithm>
 #include <cmath>
@@ -83,6 +86,8 @@ struct polygon {
     // The same polygon for the high-resolution renderer: clipped to a view HD_WIDE_CLIP times
     // wider than the screen (the GPU clips to what it shows), so widescreen has the sides.
     u8 arc = 0, effect_alpha = 0, gekko_side = 0, cardOwner = 0;
+    u8 surface=0;
+    float bx=0,bz=0;
     bool haohBackup = false;
     int hdn = 0;
     HdVert hd[10]{};
@@ -141,7 +146,7 @@ void normalize(float* x) {
 }
 
 // ---- clipping (MAME poly.h frustum_clip_*) ------------------------------------------------------
-struct ClipVert { float x, y, z, w; float p[5]; };
+struct ClipVert { float x, y, z, w; float p[8]; };
 
 int frustum_clip_w(const ClipVert* v, int n, ClipVert* out) {
     if (n <= 0) return 0;
@@ -156,7 +161,7 @@ int frustum_clip_w(const ClipVert* v, int n, ClipVert* out) {
             ClipVert& c = clipv[cv++];
             c.x = v[previ].x + (v[i].x - v[previ].x) * t; c.y = v[previ].y + (v[i].y - v[previ].y) * t;
             c.z = v[previ].z + (v[i].z - v[previ].z) * t; c.w = v[previ].w + (v[i].w - v[previ].w) * t;
-            for (int p = 0; p < 5; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
+            for (int p = 0; p < 8; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
             if (cv >= 10) break;
         }
         if (s1 > 0 && cv < 10) clipv[cv++] = v[i];
@@ -180,7 +185,7 @@ int frustum_clip(const ClipVert* v, int n, ClipVert* out, int axis, int sign) {
             ClipVert& c = clipv[cv++];
             c.x = v[previ].x + (v[i].x - v[previ].x) * t; c.y = v[previ].y + (v[i].y - v[previ].y) * t;
             c.z = v[previ].z + (v[i].z - v[previ].z) * t; c.w = v[previ].w + (v[i].w - v[previ].w) * t;
-            for (int p = 0; p < 5; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
+            for (int p = 0; p < 8; p++) c.p[p] = v[previ].p[p] + (v[i].p[p] - v[previ].p[p]) * t;
             if (cv >= 10) break;
         }
         if (s1 > 0 && cv < 10) clipv[cv++] = v[i];
@@ -513,6 +518,7 @@ void render_triangle(const RVert& _v1, const RVert& _v2, const RVert& _v3, const
 }
 
 static void hd_material(HdTri& t, const polygon* p) {
+    t.surface=p->surface;
     t.gekko_side=p->gekko_side;
     t.flat = p->flatShade; t.arc_phase = p->arc; t.effect_alpha=p->effect_alpha;
     t.tex4bpp = p->tex4bpp; t.texIndex = p->texIndex | (p->haohBackup ? 0x80 : 0); t.blend = p->blend || p->arc;
@@ -530,7 +536,7 @@ static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float 
         const float w = hv[m].w;
         out[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + offx,
                   512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + offy,
-                  (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[2]};
+                  (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[3], hv[m].p[4], hv[m].p[5], hv[m].p[6], hv[m].p[7], hv[m].p[2]};
     }
     return hn;
 }
@@ -840,6 +846,58 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
     const bool ribbon=sweep || rising || curved || (trail && trail->ribbon());
     ss60::start(hw_frame_number());
     const auto half=ss60::prepare(threeDOffset,packet[1],objectMatrix,int(mount));
+    if ((packet[1]&8) && mount==Mount::Native && m_lightStrength>0) {
+        float L[4]={-m_lightVector[0],-m_lightVector[1],-m_lightVector[2],0};
+        float dir[4]; vecmatmul4(dir,m_cameraMatrix,L);
+        sun::observe(dir,m_lightStrength,hw_frame_number());
+    }
+    // Kizu timber deck: 16 slots, plus the same slots 36 records later
+    // for the distant LOD. The side faces and ropes share the texture page.
+    int plank=-1;
+    if(mount==Mount::Native && threeDOffset>=0x284518 && threeDOffset<=0x28467d &&
+       (threeDOffset-0x284518)%7==0){
+        int ix=int((threeDOffset-0x284518)/7);
+        if(ix>=36)ix-=36;
+        if(ix<16)plank=ix;
+    }
+    // Firefly Night. The walkable court uses 8 columns by 4 rows.
+    // Both LOD banks have matching cell orientations and overlapping skirts.
+    int court=-1;
+    if(mount==Mount::Native && threeDOffset>=0x120498 &&
+       threeDOffset<=0x120498+179*7 && (threeDOffset-0x120498)%7==0){
+        int slot=int((threeDOffset-0x120498)/7);
+        if(slot>=148)slot-=148;
+        if(slot<32) court=slot;
+    }
+    // Beyond the torii, near and far stone blocks have separate banks.
+    int terrace=-1;
+    if(mount==Mount::Native && threeDOffset>=0x0a1f94 &&
+       threeDOffset<=0x0a24cd && (threeDOffset-0x0a1f94)%7==0){
+        int slot=int((threeDOffset-0x0a1f94)/7);
+        if(slot>=160)slot-=160;
+        if(slot<32)terrace=slot;
+    }
+    // The platform and the continuation of the bridge use separate cells.
+    // Keep the same boundary at both LODs and in the interpolated view.
+    int bridgePart=0;
+    if(mount==Mount::Native && threeDOffset>=0x284518 &&
+       threeDOffset<=0x284518+83*7 && (threeDOffset-0x284518)%7==0){
+        int cell=(threeDOffset-0x284518)/7;
+        bridgePart=(cell<24 || (cell>=36 && cell<52) || (cell>=64 && cell<72))?9:10;
+    }
+    const bool blob=plane::shadow(threeDOffset);
+    const bool scenery=!(packet[1]&8) && ((threeDOffset>=0x80000 && threeDOffset<0x130ba0) || threeDOffset>=0x270000 ||
+        (threeDOffset>=0x267000 && threeDOffset<0x268000 && hw_read8(0x8006a30du)==13));
+    static const bool dumpHD=std::getenv("SS64_DUMP_HD")!=nullptr;
+    const bool capture=mount==Mount::Native && (sun::enabled() || sun::airOn()) && !netplay_active() &&
+        (!g_video_cfg.headless || dumpHD) && g_settings.enhanced && !savestate_skip_video();
+    if(capture && (blob || scenery)){
+        float mv[16];
+        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
+        else memcpy(mv,objectMatrix,sizeof(mv));
+        plane::current.block(blob,scenery,mv,m_projectionMatrix,g_view_offx,g_view_offy);
+        if(half.draw)plane::half.block(blob,scenery,half.mv,m_projectionMatrix,g_view_offx,g_view_offy);
+    }
     const bool hdHero=mount==Mount::Native && haoh_pose::push(threeDOffset,packet[1],objectMatrix,half);
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
@@ -923,6 +981,32 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             currentPoly.visible = true;
             currentPoly.hdn = 0;
             currentPoly.haohBackup=hdHero;
+            currentPoly.surface=mount!=Mount::Native ? 0 : blob ? 3 : (packet[1]&8) ? 1 : scenery ? 2 : 0;
+            if(bridgePart && scenery)currentPoly.surface=bridgePart;
+            if(plank>=0 && scenery && currentPoly.texIndex==9 && currentPoly.palOffset==0x400 &&
+                !currentPoly.flatShade && !currentPoly.blend && currentPoly.n==3 &&
+                currentPoly.vert[0].worldCoords[1]==0 && currentPoly.vert[1].worldCoords[1]==0 &&
+                currentPoly.vert[2].worldCoords[1]==0){
+                currentPoly.surface=4;
+                currentPoly.bx=1620.f+1400.f-400.f*(plank%8);
+                currentPoly.bz=810.f+(plank<8?400.f:-400.f);
+            }
+            if(court>=0 && scenery && currentPoly.tex4bpp && !currentPoly.blend && !currentPoly.flatShade &&
+               (currentPoly.texIndex==11 || currentPoly.texIndex==0) &&
+               (currentPoly.palOffset==0x440 || currentPoly.palOffset==0x450)){
+                currentPoly.surface=5;
+                currentPoly.bx=1620.f+1400.f-400.f*(court/4);
+                currentPoly.bz=1620.f-1200.f+800.f*(court%4);
+            }
+            if(terrace>=0 && scenery && currentPoly.tex4bpp && !currentPoly.blend &&
+               !currentPoly.flatShade && currentPoly.texIndex==14 && currentPoly.palOffset==0x440){
+                currentPoly.surface=6;
+                currentPoly.bx=1620.f+1400.f-400.f*(terrace/4);
+                // Four clipped corners use a shorter block with a shifted origin.
+                int z=-1200+800*(terrace%4);
+                if((terrace<4 || terrace>=28) && abs(z)==1200)z=z>0?1000:-1000;
+                currentPoly.bz=1620.f+z;
+            }
             lastPoly = currentPoly;
             currentPoly.effect_alpha=effectAlpha;
             currentPoly.cardOwner=mount==Mount::Sweep ? 1+((packet[1]>>8)&1) : 0;
@@ -1005,6 +1089,22 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 for(int v=0;v<3;++v)koyoku_mesh::expand(currentPoly.vert[v],wing);
             }
             if (echo && !currentPoly.arc) ukyo::capture(*echo, currentPoly, packet[1], m_modelViewMatrix);
+            // Collect both sides before the eye-facing cull so swords, limbs and hair
+            // can cast a silhouette that differs from the camera-visible outline.
+            if(capture && sun::enabled() && currentPoly.surface==1 && !currentPoly.arc && !currentPoly.effect_alpha && !currentPoly.blend){
+                const auto save=[&](plane::Shot& s,const float* mv){
+                    auto& out=hdHero?s.backup:s.body;
+                    if(out.size()>90000)return;
+                    unsigned material=currentPoly.texIndex | (currentPoly.tex4bpp?16u:0u) | (currentPoly.flatShade?32u:0u);
+                    for(int j=0;j<3;j++){
+                        const auto& a=currentPoly.vert[j];
+                        float eye[4];vecmatmul4(eye,mv,a.worldCoords);
+                        out.push_back({eye[0],eye[1],eye[2],a.texCoords[0],a.texCoords[1],material});
+                    }
+                };
+                save(plane::current,m_modelViewMatrix);
+                if(half.draw)save(plane::half,half.mv);
+            }
             if(half.draw) ss60::project(half,currentPoly,packet[1]);
             float cullRay[4], cullNorm[4];
             vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
@@ -1020,9 +1120,15 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                     float eyeCoords[4];
                     vecmatmul4(eyeCoords, m_modelViewMatrix, currentPoly.vert[m].worldCoords);
                     vecmatmul4(currentPoly.vert[m].clipCoords, m_projectionMatrix, eyeCoords);
+                    float norm[4];vecmatmul4(norm,m_modelViewMatrix,currentPoly.vert[m].normal);
                     clipVerts[m] = {currentPoly.vert[m].clipCoords[0], currentPoly.vert[m].clipCoords[1],
                                     currentPoly.vert[m].clipCoords[2], currentPoly.vert[m].clipCoords[3],
-                                    {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, 0, 0}};
+                                    {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, norm[0],norm[1],norm[2]}};
+                }
+                if(currentPoly.surface>=4 && currentPoly.surface<=6)for(int m=0;m<currentPoly.n;m++){
+                    const auto& pos=currentPoly.vert[m].worldCoords;
+                    clipVerts[m].p[6]=(currentPoly.bx+32768.f*pos[2])/3240.f;
+                    clipVerts[m].p[7]=(currentPoly.bz+32768.f*pos[0])/(currentPoly.surface==4?1620.f:3240.f);
                 }
                 currentPoly.hdn = project_hd(currentPoly.hd, clipVerts, currentPoly.n, g_view_offx, g_view_offy);
                 const int num_vertices = frustum_clip_all(clipVerts, currentPoly.n);
@@ -1188,14 +1294,16 @@ extern "C" void video3d_clear(void) {
     g_view_offx = g_view_offy = 0.0f;
     if (arc_active) { std::memset(arc_pixels,0,sizeof(arc_pixels)); arc_active=false; }
     g_hd_tris.clear();
+    plane::current.clear();plane::half.clear();
     gekko::pending={};
 }
 
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
 void video3d_hd_snapshot(void) {
-    const bool mid = ss60::present();
+    const bool mid=ss60::present();
     g_hd_frame = mid ? ss60::tris : g_hd_tris;
+    plane::snapshot(mid);
     static const bool log = getenv("SAMS_INTERPOLATION_LOG") != nullptr;
     if (log && g_game.interpolate_fight)
         fprintf(stderr, "[interpolation] %u %s %zu triangles\n", hw_frame_number(), mid ? "mid" : "native", g_hd_frame.size());

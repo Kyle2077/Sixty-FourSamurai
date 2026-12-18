@@ -4,14 +4,26 @@
 
 ## SS64 integrated edition
 
-This fork adds four independently reviewable changes to the first game.
+This fork extends the first game. Lighting and atmosphere are in progress.
 
 - **Visual effects** adds weapon trails, character afterimages, translucent smoke, fire and water, and new water pillars. Display has separate switches for **Enhanced visual effects** and **Sogetsu water replacement**. Both default to on. Disabling the first switch suspends the second and preserves its setting. Use Enhanced graphics for afterimages and water pillars. The + and - keys change trail opacity in five percentage point steps.
 - **Controls** adds four remappable button combinations. The optional offline Rules setting changes the super input for Haohmaru, Genjuro and Ukyo from 4632+AB to 236+BC and updates the move list.
 - **Offline gameplay** extends hitstun on confirmed follow-ups for Haohmaru's AA into B and Slash Genjuro's three-stage attack. The latter retains a matched diagonal when Genjuro crosses sides during the second hit.
 - **60 FPS fights** interpolates 3D poses during offline play in Enhanced graphics mode. It starts on for new SS64 player profiles. Existing settings are respected. Use **Game → 60 FPS fights (experimental)** to toggle it. Combat timing stays the same, and full poses appear one refresh later.
 
-The four branches are [visual effects](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/visual-effects), [controls](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/controls), [gameplay](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/gameplay) and [60 FPS fights](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-60fps). The integrated branch combines all four. The master branch tracks upstream.
+The earlier branches are [visual effects](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/visual-effects), [controls](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/controls), [gameplay](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/gameplay) and [60 FPS fights](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-60fps). The integrated branch also includes the newer rendering work. The master branch tracks upstream.
+
+## SS64 lighting and atmosphere (work in progress)
+
+The lighting branch adds directional lighting, fighter projections, distance haze, height fog and forward scattering to offline Enhanced rendering. **Display** saves the independent **Lighting and shadows** and **Atmosphere** options. **0** and **9** switch them during play. Service for the first game moves to **Shift+9**. Keep **F2** for Test.
+
+Indoor light is perpendicular to the floor in the clock room, the inn and both floors of the ninja house. The rooftop restores outdoor light. The bamboo backdrop keeps haze outside the room. Both bridges distinguish the playable platform from distant timbers. Other stages use a conservative fallback until reviewed. Flat panoramas have no per-pixel depth, so the renderer approximates their haze from the camera horizon.
+
+The optional **HD remastered characters** switch reads a locally supplied `haoh.hdm` next to the executable. Missing data falls back to native geometry. No model, ROM, save, soundtrack or executable is distributed here.
+
+For local replay checks, launch with `--no-nvram --bios bios_us.bin --light-stage trapdoor` using your own US BIOS. Other entries include `clock`, `inn`, `hanzo`, `fogbridge`, `dusk`, `snow`, `night`, `torii`, `shrine` and `maple`. These shortcuts schedule ordinary inputs only when requested. `SS64_SUN_LOG=1` records the active stage, round, projection and atmospheric profile.
+
+Pending work includes more stage and round checks, occlusion-aware shafts, selective bloom, local lights and environment bounce. Evaluate ambient occlusion after adding more stage geometry.
 
 ### Building this branch on Windows
 
