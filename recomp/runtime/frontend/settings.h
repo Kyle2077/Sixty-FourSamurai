@@ -20,6 +20,7 @@ struct Settings {
     int monitor;          // 0 = the monitor the window is on / primary, else 1-based display number
     int aspect;           // ASPECT_*
     int hud_edges;        // widescreen: 1 = the fight display (health bars, boxes) sits at the screen edges, 0 = arcade position
+    int hd_characters;    // SS64 optional offline HD meshes, independent of effects
     int enhanced_visual_effects;
     int sogetsu_water_replacement;
     int enhanced;         // 1 = high-resolution renderer (when one is plugged in, see hd_hook.h), 0 = original picture

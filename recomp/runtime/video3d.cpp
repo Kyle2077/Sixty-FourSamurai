@@ -17,6 +17,7 @@
 #include "frontend/settings.h"
 #include "savestate.h"
 #include "netplay.h"
+extern bool haoh_has_block(uint32_t);
 #include <tuple>
 
 #include <algorithm>
@@ -82,6 +83,7 @@ struct polygon {
     // The same polygon for the high-resolution renderer: clipped to a view HD_WIDE_CLIP times
     // wider than the screen (the GPU clips to what it shows), so widescreen has the sides.
     u8 arc = 0, effect_alpha = 0, gekko_side = 0, cardOwner = 0;
+    bool haohBackup = false;
     int hdn = 0;
     HdVert hd[10]{};
 };
@@ -513,7 +515,7 @@ void render_triangle(const RVert& _v1, const RVert& _v2, const RVert& _v3, const
 static void hd_material(HdTri& t, const polygon* p) {
     t.gekko_side=p->gekko_side;
     t.flat = p->flatShade; t.arc_phase = p->arc; t.effect_alpha=p->effect_alpha;
-    t.tex4bpp = p->tex4bpp; t.texIndex = p->texIndex; t.blend = p->blend || p->arc;
+    t.tex4bpp = p->tex4bpp; t.texIndex = p->texIndex | (p->haohBackup ? 0x80 : 0); t.blend = p->blend || p->arc;
     t.texPageSmall = p->texPageSmall; t.colorIndex = p->colorIndex; t.palOffset = p->palOffset;
     t.texscrollx = p->texscrollx; t.texscrolly = p->texscrolly;
     t.tex_mask_x = p->tex_mask_x; t.tex_mask_y = p->tex_mask_y;
@@ -535,6 +537,7 @@ static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float 
 
 #include "ukyo_echo.h"
 #include "ss60.h"
+#include "haoh_pose.h"
 
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
@@ -837,6 +840,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
     const bool ribbon=sweep || rising || curved || (trail && trail->ribbon());
     ss60::start(hw_frame_number());
     const auto half=ss60::prepare(threeDOffset,packet[1],objectMatrix,int(mount));
+    const bool hdHero=mount==Mount::Native && haoh_pose::push(threeDOffset,packet[1],objectMatrix,half);
     polygon lastPoly;
     for (int k = 0; k < 4; k++) {
         if ((uint64_t)address[k] * 3 >= m_vertsrom.size()) { g_bad_geometry++; continue; }
@@ -918,6 +922,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
 
             currentPoly.visible = true;
             currentPoly.hdn = 0;
+            currentPoly.haohBackup=hdHero;
             lastPoly = currentPoly;
             currentPoly.effect_alpha=effectAlpha;
             currentPoly.cardOwner=mount==Mount::Sweep ? 1+((packet[1]>>8)&1) : 0;

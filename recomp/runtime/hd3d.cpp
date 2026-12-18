@@ -417,8 +417,10 @@ void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
 }
 
 #include "gekko_d3d.h"
+#include "haoh_draw.h"
 
 void release_all() {
+    haoh::reset();
     gekko_pass::clear();
     release(g_srv_rom); release(g_tex_rom); release(g_srv_pal); release(g_tex_pal);
     release(g_srv_below); release(g_tex_below); release(g_srv_over); release(g_tex_over);
@@ -717,6 +719,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         std::vector<GpuVert> verts(ntri * 3);
         for (size_t i = 0; i < ntri; i++) {
             const HdTri& t = tris[i];
+            if(t.texIndex==0xff)continue;
             const uint32_t flags = (t.flat ? 1u : 0u) | (t.tex4bpp ? 2u : 0u) | (t.blend ? 4u : 0u)
                                    | (t.arc_phase ? 8u : 0u) | (arc_reversed(t.arc_phase) || koyoku::active(t.arc_phase) ? 16u : 0u)
                                    | (arc_end(t.arc_phase)>700.f || blade::active(t.arc_phase) ? 32u : 0u)
@@ -776,12 +779,17 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
         const unsigned jets=sogetsu_replacement_on()?gekko_pass::prepare(wide):0;
+        const HdTri* upper=nullptr;
         size_t start = 0;
         while (start < ntri) {
             size_t end = start + 1;
             const HdTri& a = tris[start];
+            // A pose marker draws an immutable indexed mesh. The tagged original
+            // triangles remain available if this device cannot load the pass.
+            auto backup=[](const HdTri& t){return (t.texIndex&0x80) && !t.echo && t.texIndex!=0xff;};
             if(a.gekko_side && (jets & a.gekko_side)){++start;continue;}
-            while (end < ntri && tris[end].clip_l == a.clip_l && tris[end].clip_r == a.clip_r &&
+            while (a.texIndex!=0xff && end < ntri && tris[end].texIndex!=0xff &&
+                   backup(a)==backup(tris[end]) && tris[end].clip_l == a.clip_l && tris[end].clip_r == a.clip_r &&
                    tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b && tris[end].blend == a.blend && tris[end].echo == a.echo &&
                    tris[end].effect_alpha == a.effect_alpha && tris[end].gekko_side==a.gekko_side) end++;
             g_ctx->OMSetDepthStencilState(a.blend ? g_dss_3d_blend : g_dss_3d, 0);
@@ -789,6 +797,12 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             D3D11_RECT r = {(LONG)(x0 + a.clip_l * sx), (LONG)(a.clip_t * sy), (LONG)(x0 + (a.clip_r + 1) * sx), (LONG)((a.clip_b + 1) * sy)};
             if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }   // full-screen view: the whole width
             g_ctx->RSSetScissorRects(1, &r);
+            if(a.texIndex==0xff){
+                if(g_settings.hd_characters && haoh::ensure())haoh::draw(a,upper);
+                upper=&a;
+                start=end;continue;
+            }
+            if(backup(a) && g_settings.hd_characters && haoh::ready){start=end;continue;}
             if (a.echo || a.effect_alpha) {
                 // Blend the nearest visible surface once, including multi-panel smoke.
                 g_ctx->OMSetDepthStencilState(g_dss_3d, 0);
@@ -834,6 +848,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
 
 } // namespace
 
+bool haoh_has_block(uint32_t id) {return haoh::library().find(id).n!=0;}
 float hd3d_wide_factor(void) { return g_hd_wide; }
 
 void hd3d_install(void) { fe_set_hd_draw(hd_draw); }

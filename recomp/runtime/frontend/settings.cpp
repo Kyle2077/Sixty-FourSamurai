@@ -51,6 +51,7 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"picture_shape", offsetof(Settings, aspect), 0, 3},
     {"widescreen_hud_edges", offsetof(Settings, hud_edges), 0, 1},
     {"enhanced_graphics", offsetof(Settings, enhanced), 0, 1},
+    {"hd_characters", offsetof(Settings, hd_characters), 0, 1},
     {"enhanced_visual_effects", offsetof(Settings, enhanced_visual_effects), 0, 1},
     {"sogetsu_water_replacement", offsetof(Settings, sogetsu_water_replacement), 0, 1},
     {"quality", offsetof(Settings, quality), 0, 5},
