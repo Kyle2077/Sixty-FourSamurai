@@ -10,6 +10,7 @@
 #include "game.h"
 #include "video.h"
 #include "hd3d.h"
+#include "room_surfaces.h"
 #include "sun.h"
 #include "plane_capture.h"
 #include "normal_stroke.h"
@@ -19,7 +20,7 @@
 #include "frontend/settings.h"
 #include "savestate.h"
 #include "netplay.h"
-extern bool haoh_has_block(uint32_t);
+extern bool haoh_has_block(uint32_t,unsigned);
 #include <tuple>
 #include <array>
 
@@ -35,6 +36,7 @@ extern bool haoh_has_block(uint32_t);
 extern uint16_t g_color_buffer_3d[512 * 512];
 extern uint16_t g_blend_buffer_3d[512 * 512];   // translucent colour over each 3D pixel (0: none), video.cpp
 
+#include "mist_frame.h"
 namespace {
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef int16_t s16; typedef int32_t s32;
 
@@ -543,6 +545,8 @@ static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float 
 
 #include "ukyo_echo.h"
 #include "ss60.h"
+#include "shadow_steps.h"
+#include "mist_capture.h"
 #include "haoh_pose.h"
 #include "grass.h"
 
@@ -861,7 +865,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
         if(ix>=36)ix-=36;
         if(ix<16)plank=ix;
     }
-    // Firefly Night. The walkable court uses 8 columns by 4 rows.
+    // Day shrine and Firefly Night. The walkable court uses 8 columns by 4 rows.
     // Both LOD banks have matching cell orientations and overlapping skirts.
     int court=-1;
     if(mount==Mount::Native && threeDOffset>=0x120498 &&
@@ -890,7 +894,10 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
     const bool scenery=!(packet[1]&8) && ((threeDOffset>=0x80000 && threeDOffset<0x130ba0) || threeDOffset>=0x270000 ||
         (threeDOffset>=0x267000 && threeDOffset<0x268000 && hw_read8(0x8006a30du)==13));
     static const bool dumpHD=std::getenv("SS64_DUMP_HD")!=nullptr;
-    const bool capture=mount==Mount::Native && (sun::enabled() || sun::airOn()) && !netplay_active() &&
+    const bool snowTrial=mount==Mount::Native && sun::wood() && !netplay_active() && hw_read8(0x8006a30du)==15;
+    const bool mapleTrial=mount==Mount::Native && sun::wood() && !netplay_active() && hw_read8(0x8006a30du)==2;
+    const bool innRoad=mount==Mount::Native && sun::wood() && !netplay_active() && hw_read8(0x8006a30du)==12;
+    const bool capture=mount==Mount::Native && (sun::enabled() || sun::airOn() || (sun::environment() && hw_read8(0x8006a30du)==14) || innRoad || mapleTrial || snowTrial) && !netplay_active() &&
         (!g_video_cfg.headless || dumpHD) && g_settings.enhanced && !savestate_skip_video();
     if(capture && (blob || scenery)){
         float mv[16];
@@ -899,17 +906,114 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
         plane::current.block(blob,scenery,mv,m_projectionMatrix,g_view_offx,g_view_offy);
         if(half.draw)plane::half.block(blob,scenery,half.mv,m_projectionMatrix,g_view_offx,g_view_offy);
     }
-    const int strip=sedge::strip(threeDOffset);
-    const bool plant=scenery && (court>=0 || strip>=0) && mount==Mount::Native &&
+    const unsigned roomStage=scenery && mount==Mount::Native && sun::wood() && !netplay_active()
+        ? hw_read8(0x8006a30du) : 0;
+    int rail=-1;
+    if(bridgePart && (roomStage==10 || roomStage==14)){
+        int cell=(threeDOffset-0x284518)/7;
+        if((cell>=16 && cell<36) || (cell>=64 && cell<84)){
+            rail=cell>=64?cell-64:cell-16;
+            auto keep=[&](grove::Frame& f,const float* mv){
+                std::copy_n(mv,16,f.cell[rail].m);
+                f.cell[rail].m[15]=1;
+                const auto p=m_projectionMatrix;
+                f.p[0]=p[0];f.p[1]=p[5];f.p[2]=p[8]-g_view_offx/256;f.p[3]=p[9]+g_view_offy/256;
+                f.depth[0]=p[10];f.depth[1]=p[14];
+            };
+            float mv[16];
+            if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
+            else memcpy(mv,objectMatrix,sizeof(mv));
+            keep(hemp::current,mv);
+            if(half.draw)keep(hemp::half,half.mv);
+        }
+    }
+    float iceX=0,iceZ=0;
+    const bool winter=(roomStage==15 || roomStage==2) && snowbank::cell(threeDOffset,iceX,iceZ);
+    if(winter){
+        auto winterView=[&](grove::Frame& f,const float* mv){
+            if(f.depth[2] && f.center[3]<=iceX*iceX+iceZ*iceZ)return;
+            std::copy_n(mv,16,f.cell[0].m);
+            auto p=m_projectionMatrix;
+            f.p[0]=p[0];f.p[1]=p[5];f.p[2]=p[8]-g_view_offx/256;f.p[3]=p[9]+g_view_offy/256;
+            f.depth[0]=p[10];f.depth[1]=p[14];f.depth[2]=1;
+            f.center[0]=iceX;f.center[2]=iceZ;f.center[3]=iceX*iceX+iceZ*iceZ;
+        };
+        float mv[16];
+        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
+        else memcpy(mv,objectMatrix,sizeof(mv));
+        winterView(snowbank::current,mv);
+        if(half.draw)winterView(snowbank::half,half.mv);
+    }
+    const int treeCell=roomStage==2?grove::slot(threeDOffset):-1;
+    const bool spring=roomStage==2 && grove::springBlock(threeDOffset);
+    const unsigned layout=spring?threeDOffset+grove::autumnBase-grove::springBase:threeDOffset;
+    // The winter boundary has the same eight sections and two LODs,
+    // rotated half a turn. Its cards are separate from the short grass.
+    int shrub=roomStage==2 ? grove::hedge(layout) : -1;
+    if(roomStage==2 || roomStage==15){
+        if(threeDOffset>=0xf4e6e && threeDOffset<=0xf4f55)
+            shrub=grove::hedge(threeDOffset - 0xf4e6e + 0xea2e2);
+        // Two short rows by the drying rack share blocks with the ground.
+        if(threeDOffset==0xf4c84)shrub=8;
+        if(threeDOffset==0xf4c92)shrub=9;
+    }
+    float springX=0,springZ=0;
+    const bool meadow=spring && grove::springFloor(threeDOffset,springX,springZ);
+    if(meadow || (treeCell>=0 && treeCell<36) || shrub>=0){
+        auto storeView=[&](grove::Frame& f,const float* mv){
+            if(spring)f.depth[3]=1;
+            if(!meadow)std::copy_n(mv,16,f.cell[shrub>=0?grove::hedgeCell(shrub):treeCell].m);
+            auto p=m_projectionMatrix;
+            f.p[0]=p[0];f.p[1]=p[5];f.p[2]=p[8]-g_view_offx/256;f.p[3]=p[9]+g_view_offy/256;
+            f.depth[0]=p[10];f.depth[1]=p[14];
+            if(treeCell>=0 && !f.depth[2]){
+                f.depth[2]=float(treeCell+1);
+                f.center[0]=grove::cx(treeCell);f.center[2]=grove::cz(treeCell);
+            }
+        };
+        float mv[16];
+        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
+        else memcpy(mv,objectMatrix,sizeof(mv));
+        storeView(grove::current,mv);
+        if(half.draw)storeView(grove::half,half.mv);
+    }
+    // The two winter LODs share all eight autumn root lines, rotated 180 degrees.
+    const bool frost=(roomStage==2 || roomStage==15) && threeDOffset>=0xf4e91 && threeDOffset<=0xf4f39;
+    const int strip=sedge::strip(frost?threeDOffset-0xf4e91+0xea305:layout);
+    const bool canPlant=scenery && (court>=0 || strip>=0) && mount==Mount::Native &&
         sun::wood() && !netplay_active() && (!g_video_cfg.headless || dumpHD) &&
-        g_settings.enhanced && !savestate_skip_video() &&
-        ((strip>=0 && hw_read8(0x8006a30du)==2) ||
-         (court>=0 && hw_read8(0x8006a30du)==3 && hw_read32(0x8006a4a8u)==0));
+        g_settings.enhanced && !savestate_skip_video();
+    // Court roots belong to the ground. Keep them when Firefly changes lighting.
+    const unsigned stage=canPlant ? hw_read8(0x8006a30du) : ~0u;
+    const bool plant=(strip>=0 && (stage==2 || (stage==15 && frost))) ||
+        (court>=0 && (stage==0 || stage==3));
     if(plant){
         float mv[16];
         if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
         else memcpy(mv,objectMatrix,sizeof(mv));
-        sedge::plant(court,strip,mv,half);
+        sedge::plant(court,strip,mv,half,spring,frost);
+    }
+    const bool fogBridge=mount==Mount::Native && sun::environment() && !netplay_active() &&
+        g_settings.enhanced && mist::mode() && hw_read8(0x8006a30du)==14 && !savestate_skip_video();
+    if(fogBridge && plank>=0){
+        float mv[16];
+        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
+        else memcpy(mv,objectMatrix,sizeof(mv));
+        mist::current.set(mv,plank,m_projectionMatrix,g_view_offx,g_view_offy);
+        if(half.draw)mist::half.set(half.mv,plank,m_projectionMatrix,g_view_offx,g_view_offy);
+    }
+    if((innRoad || mapleTrial || snowTrial || fogBridge) && threeDOffset>=0x130ba0 && threeDOffset<=0x13221a){
+        float m[16];
+        if(m_dl_upload&0x400)matmul4(m,m_cameraMatrix,objectMatrix);
+        else memcpy(m,objectMatrix,sizeof(m));
+        shadow_steps::capture(threeDOffset,packet[1],m);
+    }
+    if(innRoad && scenery && ((threeDOffset>=0x2ba2a0 && threeDOffset<=0x2ba309) ||
+                              (threeDOffset>=0x2ba054 && threeDOffset<=0x2ba1f1))){
+        float m[16];
+        if(m_dl_upload&0x400)matmul4(m,m_cameraMatrix,objectMatrix);
+        else memcpy(m,objectMatrix,sizeof(m));
+        soil::capture(threeDOffset,m,half,m_projectionMatrix,g_view_offx,g_view_offy);
     }
     const bool hdHero=mount==Mount::Native && haoh_pose::push(threeDOffset,packet[1],objectMatrix,half);
     polygon lastPoly;
@@ -996,6 +1100,58 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             currentPoly.haohBackup=hdHero;
             currentPoly.surface=mount!=Mount::Native ? 0 : blob ? 3 : (packet[1]&8) ? 1 : scenery ? 2 : 0;
             if(bridgePart && scenery)currentPoly.surface=bridgePart;
+            if(rail>=0 && currentPoly.texIndex==9 && currentPoly.tex4bpp && currentPoly.palOffset==(rail<8?0x400:0x440) &&
+               !currentPoly.blend && !currentPoly.flatShade)currentPoly.surface=40+rail;
+            if(shrub>=0 && currentPoly.palOffset==0x500 && !currentPoly.tex4bpp &&
+               (currentPoly.texIndex==8 || currentPoly.texIndex==9 || currentPoly.texIndex==(spring?10:11)))
+                currentPoly.surface=30;
+            // The eastern dirt/plank border rises one ROM unit on one edge.
+            if(innRoad && scenery && threeDOffset>=0x2b9da6 && threeDOffset<0x2ba200 &&
+               currentPoly.texIndex==8 && currentPoly.tex4bpp && currentPoly.texPageSmall==0x4000 &&
+               (currentPoly.palOffset==0x610 || currentPoly.palOffset==0x580) &&
+               !currentPoly.blend && !currentPoly.flatShade && currentPoly.n==3 &&
+               std::abs(currentPoly.vert[0].worldCoords[1])<=1.f/32768.f && std::abs(currentPoly.vert[1].worldCoords[1])<=1.f/32768.f &&
+               std::abs(currentPoly.vert[2].worldCoords[1])<=1.f/32768.f)currentPoly.surface=27;
+            if((rooms::floorFor(roomStage) || rooms::additional(roomStage)) && currentPoly.surface==2 &&
+               currentPoly.texPageSmall==0x4000 && !currentPoly.flatShade && !currentPoly.blend){
+                const auto& v=currentPoly.vert;
+                const float a=v[0].worldCoords[1], b=v[1].worldCoords[1], c=v[2].worldCoords[1];
+                const bool level=a==b && b==c;
+                if(rooms::floorFor(roomStage) && currentPoly.tex4bpp)
+                    currentPoly.surface=rooms::identify(roomStage,threeDOffset,currentPoly.texIndex,
+                        currentPoly.palOffset,level);
+                if(currentPoly.surface==2 && rooms::additional(roomStage)){
+                    // The ship has a five-unit recess around the carpet.
+                    constexpr float lip=5.f/32768.f;
+                    currentPoly.surface=rooms::extra(roomStage,threeDOffset,currentPoly.texIndex,
+                        currentPoly.palOffset,currentPoly.tex4bpp,level,
+                        a>=-lip && b>=-lip && c>=-lip && a<=0 && b<=0 && c<=0);
+                }
+            }
+            if(winter && currentPoly.tex4bpp && !currentPoly.blend && !currentPoly.flatShade &&
+               currentPoly.texIndex==2 && currentPoly.texPageSmall==0x4000 && currentPoly.palOffset==0x430){
+                currentPoly.surface=35;
+                currentPoly.bx=1620.f+iceZ;
+                currentPoly.bz=1620.f+iceX;
+            }
+            if(meadow && currentPoly.tex4bpp && !currentPoly.blend && !currentPoly.flatShade &&
+               currentPoly.texIndex==2 && currentPoly.texPageSmall==0x4000 &&
+               (currentPoly.palOffset==0x430 || currentPoly.palOffset==0x590)){
+                currentPoly.surface=28;
+                currentPoly.bx=1620.f+springZ;
+                currentPoly.bz=1620.f+springX;
+            }
+            if(treeCell>=0 && currentPoly.tex4bpp && !currentPoly.blend && !currentPoly.flatShade &&
+               currentPoly.texIndex==2 && currentPoly.texPageSmall==0x4000 &&
+               currentPoly.palOffset==((treeCell>=32 && treeCell<36)?0x590:0x430)){
+                currentPoly.surface=28;
+                currentPoly.bx=2820.f-800.f*(treeCell/8)+(treeCell==24?120.f:0.f);
+                currentPoly.bz=220.f+400.f*(treeCell%8);
+                if(treeCell>=32){
+                    currentPoly.bx=1620.f+(treeCell>=36?2200.f:1800.f);
+                    currentPoly.bz=420.f+800.f*(treeCell%4);
+                }
+            }
             if(plank>=0 && scenery && currentPoly.texIndex==9 && currentPoly.palOffset==0x400 &&
                 !currentPoly.flatShade && !currentPoly.blend && currentPoly.n==3 &&
                 currentPoly.vert[0].worldCoords[1]==0 && currentPoly.vert[1].worldCoords[1]==0 &&
@@ -1140,7 +1296,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                                     currentPoly.vert[m].clipCoords[2], currentPoly.vert[m].clipCoords[3],
                                     {currentPoly.vert[m].texCoords[0], currentPoly.vert[m].texCoords[1], currentPoly.vert[m].light, norm[0],norm[1],norm[2]}};
                 }
-                if(currentPoly.surface>=4 && currentPoly.surface<=6)for(int m=0;m<currentPoly.n;m++){
+                if((currentPoly.surface>=4 && currentPoly.surface<=6) || currentPoly.surface==28 || currentPoly.surface==35)for(int m=0;m<currentPoly.n;m++){
                     const auto& pos=currentPoly.vert[m].worldCoords;
                     clipVerts[m].p[6]=(currentPoly.bx+32768.f*pos[2])/3240.f;
                     clipVerts[m].p[7]=(currentPoly.bz+32768.f*pos[0])/(currentPoly.surface==4?1620.f:3240.f);
@@ -1309,19 +1465,58 @@ extern "C" void video3d_clear(void) {
     g_view_offx = g_view_offy = 0.0f;
     if (arc_active) { std::memset(arc_pixels,0,sizeof(arc_pixels)); arc_active=false; }
     g_hd_tris.clear();
+    snowbank::current=snowbank::half=grove::Frame{};
+    grove::current=grove::half=grove::Frame{};
+    hemp::current=hemp::half=grove::Frame{};
+    mist::current=mist::half=mist::View{};
+    soil::clear();shadow_steps::clear();
     plane::current.clear();plane::half.clear();
     gekko::pending={};
 }
 
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
+bool video3d_hd_midpoint(void) { return ss60::midpoint(hw_frame_number()); }
 void video3d_hd_snapshot(void) {
     const bool mid=ss60::present();
     g_hd_frame = mid ? ss60::tris : g_hd_tris;
+    snowbank::picture=mid?snowbank::half:snowbank::current;
+    grove::picture=mid?grove::half:grove::current;
+    hemp::picture=mid?hemp::half:hemp::current;
     plane::snapshot(mid);
-    static const bool log = getenv("SAMS_INTERPOLATION_LOG") != nullptr;
-    if (log && g_game.interpolate_fight)
-        fprintf(stderr, "[interpolation] %u %s %zu triangles\n", hw_frame_number(), mid ? "mid" : "native", g_hd_frame.size());
+    fog_capture::snapshot(mid);
+    soil::start(mid);
+    const unsigned snowID=hw_read8(0x8006a30du);
+    const bool winter=(snowID==15 || (snowID==2 && snowbank::picture.depth[2])) &&
+        sun::wood() && g_settings.enhanced && !netplay_active() && !savestate_skip_video();
+    // Presentation clock only. Independent of projection, movement and combat events.
+    static unsigned lastSnow=0;
+    const unsigned weatherFrame=hw_frame_number();
+    if(!winter || weatherFrame<lastSnow || weatherFrame-lastSnow>8)snowbank::weatherTicks=0;
+    else snowbank::weatherTicks+=weatherFrame-lastSnow;
+    lastSnow=weatherFrame;
+    powder::begin(snowID,winter);
+    canopy::begin(!winter && !grove::picture.depth[3] && sun::wood() && g_settings.enhanced && !netplay_active() &&
+                  hw_read8(0x8006a30du)==2 && !savestate_skip_video());
+    if(canopy::active)soil::enabled=plane::picture.valid && canopy::align();
+    shadow_steps::present(mid);
+    if(powder::active)powder::draw();
+    else if(!canopy::active)soil::drawList();
+    // Generate UVs after clipping and choosing the native or interpolated
+    // camera. Adjacent cells can reuse the same ROM block at different offsets.
+    // The road has its own projection even before fighters cast shadows.
+    if(!canopy::active && soil::view.valid && sun::wood()){
+        const float* p=soil::view.projection;
+        for(auto& t:g_hd_frame)if(t.surface==27)for(auto& v:t.v){
+            const auto pos=soil::view.world({(v.x/256-1+p[2])*v.w/p[0],
+                                            (1-v.y/256+p[3])*v.w/p[1],-v.w});
+            v.boardU=(pos.z+2024.f)/4608.f;
+            // The back two rows reach x=4221. Match the full baked field.
+            v.boardV=(pos.x+756.f)/5120.f;
+        }
+    }else if(hw_read8(0x8006a30du)==12){
+        for(auto& t:g_hd_frame)if(t.surface==27)t.surface=2;
+    }
     gekko::picture=gekko::pending;
     if (arc_active) std::stable_partition(g_hd_frame.begin(),g_hd_frame.end(),
         [](const HdTri& t) { return !t.arc_phase && !t.effect_alpha; });

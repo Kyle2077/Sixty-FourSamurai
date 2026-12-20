@@ -7,23 +7,23 @@ struct Library {
     std::vector<Vertex> verts;
     std::vector<unsigned> inds;
     bool loaded=false;
-    Library(){
+    explicit Library(bool d3=false){
         if(std::getenv("SS64_HAOH_OFF")) return;
         wchar_t path[32768];
         const auto n=GetModuleFileNameW(nullptr,path,32768);
         if(!n || n>=32768)return;
         std::wstring file(path,n);
-        file.resize(file.find_last_of(L"\\/")+1); file+=L"haoh.hdm";
+        file.resize(file.find_last_of(L"\\/")+1); file+=(d3?L"haoh.d3m":L"haoh.hdm");
         FILE* f=_wfopen(file.c_str(),L"rb");
         if(!f){fprintf(stderr,"[haoh] No model, using original.\n");return;}
-        loaded=read(f);
+        loaded=read(f,d3);
         fclose(f);
         fprintf(stderr,"[haoh] model %s (%zu vertices, %zu indices)\n",loaded?"ready":"rejected",verts.size(),inds.size());
     }
-    bool read(FILE* f){
+    bool read(FILE* f,bool d3){
         char magic[8];unsigned count;
-        if(fread(magic,1,8,f)!=8 || memcmp(magic,"SS64HD01",8) ||
-           fread(&count,4,1,f)!=1 || count!=20)return false;
+        if(fread(magic,1,8,f)!=8 || memcmp(magic,d3?"SS64D301":"SS64HD01",8) ||
+           fread(&count,4,1,f)!=1 || count!=(d3?21u:20u))return false;
         for(unsigned i=0;i<count;++i){
             unsigned h[3];
             if(fread(h,4,3,f)!=3 || h[0]<0x130ba0 || h[0]>0x130cb1 ||
@@ -42,7 +42,7 @@ struct Library {
                 inds[j]+=base;
             }
         }
-        return fgetc(f)==EOF;
+        return (!d3 || blocks[(0x130bc3-0x130ba0)/7].n) && fgetc(f)==EOF;
     }
     Mesh find(unsigned id) const {
         if(!loaded || id<0x130ba0 || id>0x130cb1 || (id-0x130ba0)%7)return {};
@@ -50,12 +50,16 @@ struct Library {
     }
 };
 const Library& library(){static Library lib;return lib;}
+const Library& celLibrary(){static Library lib(true);return lib;}
+ID3D11Buffer *celVB=nullptr,*celIB=nullptr;
+bool attempted=false, cel=false;
 ID3D11VertexShader* vs=nullptr;
 ID3D11PixelShader* ps=nullptr;
 ID3D11InputLayout* layout=nullptr;
 ID3D11Buffer *vb=nullptr,*ib=nullptr,*cb=nullptr;
 bool tried=false,ready=false;
 void reset(){
+    release(celVB);release(celIB);attempted=cel=false;
     release(vs);release(ps);release(layout);
     release(vb);release(ib);release(cb);
     tried=ready=false;
@@ -87,19 +91,34 @@ bool ensure(){
     if(!tried){tried=true;ready=create();fprintf(stderr,"[haoh] HD draw %s\n",ready?"ready":"failed, using original");}
     return ready;
 }
+void beginFrame(bool requested){
+    cel=false;
+    if(!requested || !ensure())return;
+    if(!attempted){
+        attempted=true;
+        const auto& model=celLibrary();
+        if(model.loaded && makeBuffer(D3D11_BIND_VERTEX_BUFFER,model.verts.data(),UINT(model.verts.size()*sizeof(Vertex)),&celVB))
+            makeBuffer(D3D11_BIND_INDEX_BUFFER,model.inds.data(),UINT(model.inds.size()*4),&celIB);
+        fprintf(stderr,"[haoh] D3 %s\n",celVB && celIB?"ready":"unavailable, keeping HD");
+    }
+    cel=celVB && celIB;
+}
+const Library& active(){return cel?celLibrary():library();}
 void draw(const HdTri& t,const HdTri* upper){
-    const Mesh mesh=library().find(t.palOffset);if(!mesh.n)return;
+    const Mesh mesh=active().find(t.palOffset);if(!mesh.n)return;
     float pose[36]{};memcpy(pose,t.v,21*sizeof(float));
+    pose[22]=float(t.palOffset&4095u);pose[23]=cel?1.f:0.f;
     if(upper && (t.palOffset==0x130bfb||t.palOffset==0x130be6) &&
        upper->palOffset+7==t.palOffset && upper->colorIndex==t.colorIndex){
         memcpy(pose+24,upper->v,12*sizeof(float));pose[21]=1;
     }
     g_ctx->UpdateSubresource(cb,0,nullptr,pose,0,0);
-    g_ctx->VSSetConstantBuffers(1,1,&cb);g_ctx->PSSetConstantBuffers(1,1,&cb);
+    g_ctx->VSSetConstantBuffers(3,1,&cb);g_ctx->PSSetConstantBuffers(3,1,&cb);
     g_ctx->IASetInputLayout(layout);
     UINT stride=sizeof(Vertex),off=0;
-    g_ctx->IASetVertexBuffers(0,1,&vb,&stride,&off);
-    g_ctx->IASetIndexBuffer(ib,DXGI_FORMAT_R32_UINT,0);
+    auto* vertex=cel?celVB:vb;
+    g_ctx->IASetVertexBuffers(0,1,&vertex,&stride,&off);
+    g_ctx->IASetIndexBuffer(cel?celIB:ib,DXGI_FORMAT_R32_UINT,0);
     g_ctx->VSSetShader(vs,nullptr,0);g_ctx->PSSetShader(ps,nullptr,0);
     g_ctx->DrawIndexed(mesh.n,mesh.start,0);
     g_ctx->IASetIndexBuffer(nullptr,DXGI_FORMAT_R32_UINT,0);

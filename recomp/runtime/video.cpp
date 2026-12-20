@@ -14,7 +14,10 @@
 #include "frontend/frontend.h"
 #include "frontend/hd_hook.h"
 #include "video_layers.h"
+#include "stage_scroll.h"
 #include "hd3d.h"
+#include "netplay.h"
+#include "sun.h"
 #include "hw_mem.h"
 #include "normal_stroke.h"
 #include "trail_opacity.h"
@@ -326,6 +329,9 @@ const u32* tilemap_clut(int tm) {
     return pal_main;
 }
 
+static stage_scroll::Shift backdropShift[4]{};
+static bool backdropRedraw = false;
+
 void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind& k, int wraparound,
                                 u8 drawformat, u8 alpha, u8 mosaic, int splitside) {
     int source_line_to_use = cliprect.min_y;
@@ -401,6 +407,12 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
     }
 
     u32 startx = xtopleft, starty = ytopleft;
+    if (backdropRedraw) {
+        startx += backdropShift[tm].x;
+        starty += backdropShift[tm].y;
+        xinc += backdropShift[tm].stepX;
+        yinc += backdropShift[tm].stepY;
+    }
     const int incxx = xinc << 1, incxy = yinc2 << 1, incyx = xinc2 << 1, incyy = yinc << 1;
 
     // DEVIATION FROM MAME (fade register choice). For layers with the fade bit (7) set, MAME
@@ -473,6 +485,8 @@ void draw_tilemap(int tm, int line) {
     const u8 enable = (tileregs >> 6) & 1;
     const u8 wrap = (tileregs >> 8) & 1;
     if (!enable) return;
+    // Front map 2 at priority 14 is the repeated winter snow sheet.
+    if(tm==2 && g_over_mode && snowbank::snowfall && tileregs==0x0bee)return;
     // Diagnostics: env BURIKI_HIDE_TM = bit mask of tilemap layers (0-3) to skip.
     static const int hide = getenv("BURIKI_HIDE_TM") ? atoi(getenv("BURIKI_HIDE_TM")) : 0;
     if ((hide | g_extra_hide) & (1 << tm)) return;
@@ -622,7 +636,33 @@ int hud_shift_for(int x, int y, int w, int h, int shift) {
     return 0;
 }
 
-void draw_sprites_buffer(int hud_shift = 0) {
+// Group 4 is the very last background priority. Defer only winning maple
+// pixels until after the HD background copy, preserving the arcade picture.
+struct MaplePixel { int x; u32 color; };
+static std::vector<MaplePixel> maplePixels[VIDEO_H];
+static void finish_maples(){
+    if(!breeze::count)return;
+    for(int y=0;y<VIDEO_H;++y){
+        for(auto p:maplePixels[y])g_bitmap[y*VIDEO_W+p.x]=p.color;
+        maplePixels[y].clear();
+    }
+}
+// Advance on the native fight clock, never on a repeated presentation.
+static void maple_clock(bool forest){
+    static u32 previous=~0u;
+    if(!forest || hw_read8(0x8006a503u)!=1 || hw_read8(0x8000df28u)==5 ||
+       int32_t(hw_read32(0x8003ddd4u))<=0 || int32_t(hw_read32(0x8003e0acu))<=0){
+        breeze::ticks=0;
+        previous=~0u;
+        return;
+    }
+    const u32 part=hw_read32(0x8006a444u),round=hw_read32(0x8006a4a8u);
+    if(round!=breeze::round || breeze::frontCount)breeze::ticks=0;
+    else if(previous<30 && part==(previous+1)%30)++breeze::ticks;
+    breeze::round=round;
+    previous=part;
+}
+void draw_sprites_buffer(int hud_shift = 0,bool forest=false,bool overlay=false) {
     memset(m_sprite_bitmap, 0, sizeof(m_sprite_bitmap));
     if (g_debug_view) { g_sprite_jobs.clear(); sanren_cards::collect(); return; }   // (no sprites behind a developers' tool)
     const int spriteoffsx = (m_spriteregs[1] >> 0) & 0xffff;
@@ -683,6 +723,29 @@ void draw_sprites_buffer(int hud_shift = 0) {
             u32 first; u16 pal; u8 region;
             get_tile_details(chaini, (u16)currentsprite, 0, 0, (u8)chainx, (u8)chainy, false, false, first, pal, region);
             if (g_game.hide_sprite(first, chainx + 1, chainy + 1)) { currentsprite = nextsprite; continue; }
+        }
+        // The opening uses large blended 9 x 8 chains in front of the fighters.
+        // Keep them for native output. Omit just those jobs in the HD overlay pass.
+        if((forest || overlay) && group==0x3000 && blend && chainx==8 && chainy==7 && dx==dy){
+            u32 tile;u16 palette;u8 bank;
+            get_tile_details(chaini,currentsprite,0,0,8,7,false,false,tile,palette,bank);
+            // First tiles of poses 0, 2, 3, 4, 7, 8, 9. Never claim the intervening art.
+            const unsigned offset=tile-0x10a45u;
+            if(bank==5 && palette==12 && offset<=9*72 && offset%72==0 &&
+               ((1u<<(offset/72))&0x39d)){
+                if(overlay){currentsprite=nextsprite;continue;}
+                if(breeze::frontCount<16)
+                    breeze::front[breeze::frontCount++]={float(xpos),float(ypos),9437184.f/dx,
+                        offset/72,unsigned(currentsprite),zval};
+            }
+        }
+        if(forest && group==0x4000 && !blend && chainx==1 && chainy==1 && breeze::count<10){
+            u32 tile;u16 palette;u8 bank;
+            get_tile_details(chaini,currentsprite,0,0,1,1,false,false,tile,palette,bank);
+            if(bank==5 && palette==12 && tile>=0x182db && tile<=0x182f7 && (tile-0x182db)%4==0){
+                breeze::leaves[breeze::count++]={float(xpos),float(ypos),2097152.f/dx,
+                    (tile-0x182db)/4,unsigned(currentsprite),zval};
+            }
         }
         g_sprite_jobs.push_back({currentsprite, ypos, xpos, (int)full_dstheight, dx, dy, chainx, chainy, chaini,
                                  xflip, yflip, zval, blend, group, checkerboard, mosaic, fill});
@@ -792,6 +855,18 @@ void mixsprites_test(u16 priority, int y) {
     for (int x = g_visarea.min_x - g_ext; x <= g_visarea.max_x + g_ext; x++) {
         const u16 srcpix = src[x];
         if ((srcpix & 0x0fff) && (srcpix & 0x7000) == priority) {
+            if(breeze::count && (srcpix&0xff00)==0x4c00){
+                bool maple=false;
+                for(unsigned k=0;k<breeze::count;++k){
+                    const auto& l=breeze::leaves[k];
+                    if(x>=l.x && x<l.x+l.size+1 && y>=l.y && y<l.y+l.size+1 &&
+                       l.z==m_sprite_zbuffer[y*WIDE_W+WIDE_M+x]){maple=true;break;}
+                }
+                if(maple){
+                    if(!backdropRedraw && x>=0 && x<VIDEO_W)maplePixels[y].push_back({x,pal_main[srcpix&0xfff]});
+                    continue;
+                }
+            }
             if (srcpix & 0x8000) plot(&dst[x], pal_main[srcpix & 0x0fff], spriteblendtype ? 3 : 2);
             else plot(&dst[x], pal_main[srcpix & 0x0fff], 1);
         }
@@ -933,6 +1008,39 @@ void draw_front_layers() { g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_fr
 void draw_to_wide(u32* buf) { g_draw = buf; g_stride = WIDE_W; g_xoff = WIDE_M; g_ext = WIDE_M; }
 void draw_to_picture() { g_draw = g_bitmap; g_stride = VIDEO_W; g_xoff = 0; g_ext = 0; g_over_mode = false; }
 
+// Preserve the arcade bitmap and sprite priorities. Reuse the current sprite
+// buffer before it is rebuilt for the HUD. No changes to video RAM.
+static void stage_backdrop(bool wide, u32 fill) {
+    static stage_scroll::History history;
+    // Split screen, unscrolled and rotated layouts use other register formats.
+    if (!g_arena || g_debug_view || g_extend_mask || !g_settings.fights_60fps ||
+        !g_settings.enhanced || netplay_active() || std::strcmp(g_game.name, "sams64") ||
+        (m_videoregs[0] & 0x04010001) || (fbcontrol(0) & 1)) {
+        history.valid = false;
+        return;
+    }
+    stage_scroll::Sample now{hw_frame_number(), mem_r32(0x8006a320u),
+                             mem_r32(0x8006a4a8u), m_videoregs[0]};
+    for (unsigned tm = 1; tm <= 3; ++tm) {
+        const unsigned regs = get_tileregs(tm);
+        if (!stage_scroll::background(tm, regs)) continue;
+        const unsigned base = get_scrollbase(tm);
+        const u32* r = &m_videoram[0x10000 + 4 * base];
+        // Same four words as the ordinary, non-rotated tilemap path.
+        const int x = s32(r[0]), y = s32(r[2]);
+        now.layer[tm] = {regs, base, x, y, int((int64_t(s32(r[1])) - x) / 512),
+                                         int((int64_t(s32(r[3])) - y) / 512)};
+    }
+    if (!history.update(now, video3d_hd_midpoint(), backdropShift)) return;
+    if (wide) draw_to_wide(g_below_w);
+    else g_draw = g_below;
+    std::fill_n(g_draw, g_stride * VIDEO_H, fill);
+    backdropRedraw = true;
+    g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_back_line);
+    backdropRedraw = false;
+    draw_to_picture();
+}
+
 void screen_update(bool split) {
     if (g_hide_next) { g_extra_hide = g_hide_next; g_hide_next = 0; }
     struct Unhide { ~Unhide() { g_extra_hide = 0; } } unhide;
@@ -1038,7 +1146,16 @@ void screen_update(bool split) {
         if (primary) g_extend_mask = mask;      // helper entries alone never make a screen wide
     }
 
-    draw_sprites_buffer();
+    static const bool nativeSnow=std::getenv("SS64_NATIVE_SNOW")!=nullptr;
+    const unsigned snowStage=hw_read8(0x8006a30du);
+    snowbank::snowfall=!nativeSnow && split && g_arena && sun::wood() && sun::environment() && !netplay_active() &&
+        !g_debug_view && !(fbcontrol(0)&1) && (snowStage==15 || snowStage==2) &&
+        (snowbank::current.depth[2] || snowbank::half.depth[2] || snowbank::picture.depth[2]);
+    breeze::count=breeze::frontCount=0;
+    const bool forest=split && g_arena && sun::wood() && sun::environment() && !netplay_active() &&
+        !(fbcontrol(0)&1) && hw_read8(0x8006a30du)==2;
+    draw_sprites_buffer(0,forest);
+    maple_clock(forest);
     export_sprite_pictures();
     if ((m_tcram[0x24 / 4] >> 17) & 1) return;
 
@@ -1049,11 +1166,14 @@ void screen_update(bool split) {
         g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_back_line);
         draw_to_picture();
         for (int y = 0; y < VIDEO_H; y++) memcpy(&g_bitmap[y * VIDEO_W], &g_below_w[y * WIDE_W + WIDE_M], VIDEO_W * sizeof(u32));
+        finish_maples();
+        stage_backdrop(true, fill);
         draw_3d_layer();
         draw_front_layers();
         // HUD at the screen edges: the sprites once more, with the fight display's side parts moved
         // out, for the wide front layer only (the normal picture above is finished and untouched).
-        if (g_hud_shift_wanted > 0 && g_arena) draw_sprites_buffer(std::min(g_hud_shift_wanted, WIDE_M));
+        if (breeze::frontCount || (g_hud_shift_wanted > 0 && g_arena))
+            draw_sprites_buffer(std::min(g_hud_shift_wanted, WIDE_M),false,breeze::frontCount!=0);
         memset(g_over_w, 0, sizeof(g_over_w));
         draw_to_wide(g_over_w); g_over_mode = true;
         draw_front_layers();
@@ -1064,11 +1184,14 @@ void screen_update(bool split) {
 
     g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_back_line);
     if (split) memcpy(g_below, g_bitmap, sizeof(g_below));
+    finish_maples();
+    if (split) stage_backdrop(false, fill);
     draw_3d_layer();
     draw_front_layers();
 
     if (split) {
         // Same front layers again, into the separate layer for the high-resolution compositor.
+        if(breeze::frontCount)draw_sprites_buffer(0,false,true);
         memset(g_over, 0, sizeof(g_over));
         g_draw = g_over; g_over_mode = true;
         draw_front_layers();

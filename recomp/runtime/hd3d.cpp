@@ -10,6 +10,8 @@
 #define NOMINMAX
 #endif
 #include "hd3d.h"
+#include <cmath>
+#include "mist_frame.h"
 #include "video.h"
 #include "gekko_frame.h"
 #include "../../preview/water/jet.h"
@@ -18,6 +20,7 @@
 #include "koyoku_profile.h"
 #include "trail_opacity.h"
 #include "frontend/settings.h"
+#include "frontend/frontend.h"
 #include "hw.h"
 #include "netplay.h"
 #include "sun.h"
@@ -28,6 +31,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
+#include <dxgi1_4.h>
 #include <d3dcompiler.h>
 
 #include <algorithm>
@@ -36,6 +40,7 @@
 #include <cstring>
 #include <vector>
 
+#include "snow_read.h"
 namespace {
 
 template <class T> void release(T*& p) { if (p) { p->Release(); p = nullptr; } }
@@ -94,7 +99,7 @@ struct Consts {
 const char* kShader3D = R"(
 Texture2DArray<uint> rom : register(t0);
 Texture2D<float4> pal : register(t1);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float inkOn,inkPad; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
 )"
 #include "air_shader.h"
 R"(
@@ -103,14 +108,67 @@ struct VI { float4 p : POS; float4 a : ATTR; float4 n : NORMAL; uint4 q : PARAMS
 #include "plane_shader.h"
 R"(
 struct VO { float4 pos : SV_Position; float height : TEXCOORD6; float eyeZ : TEXCOORD7; float4 a : ATTR; float4 n : NORMAL; nointerpolation uint4 q : PARAMS; };
+Buffer<float4> leafPose : register(t5);
+float3 rollLeaf(float3 v,float4 q){
+    return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v);
+}
+cbuffer MapleView : register(b1) { float4 treeRows[176]; float4 lens,depthCoef,cellOrigin; };
+Texture2D<float2> imprint:register(t12);
+float pressedHeight(float depth,float2 track){
+    return depth*(1-.84*track.x)+min(depth*.67,.079)*track.y*(1-track.x);
+}
+Texture2D<float4> iceHeight : register(t4);
+SamplerState iceSamp : register(s4);
 VO vs(VI i) {
     VO o;
+    if(i.n.w==36){
+        float depth=56*pressedHeight(iceHeight.SampleLevel(iceSamp,i.a.xy,2.35).a,
+            imprint.SampleLevel(iceSamp,i.a.xy,0))-.65;
+        float3 p=float3(i.p.x,depth,i.p.z)-cellOrigin.xyz;
+        float3 e=treeRows[3].xyz+(treeRows[0].xyz*p.x+treeRows[1].xyz*p.y+treeRows[2].xyz*p.z)/32768.;
+        float w=-e.z;
+        float2 ndc=e.xy*lens.xy+e.z*lens.zw;
+        o.pos=float4(ndc.x/wide,ndc.y,(e.z*depthCoef.x+depthCoef.y+w)*.5,w);
+        o.height=depth/32768.;o.eyeZ=w;o.n=i.n;o.a=i.a;o.q=i.q;
+        return o;
+    }
+    if((i.n.w>28.5 && i.n.w<30.5) || i.n.w==33){
+        bool shrub=i.n.w>29.5;
+        float4 at=float4(0,0,0,i.p.w);
+        if(!shrub){
+            at=leafPose[i.q.x*2];
+            float4 q=leafPose[i.q.x*2+1];
+            i.p.xyz=at.xyz+rollLeaf(i.p.xyz,q);
+            i.n.xyz=rollLeaf(i.n.xyz,q);
+        }
+        int j=(int)at.w*4;
+        // An airborne tip can be visible after its ground cell leaves the frustum.
+        if(!shrub && treeRows[j+3].w<.5 && at.y>10 && depthCoef.z>0){
+            int slot=(int)at.w;
+            float cx=slot>=32?-1200+800*(slot-32):-1400+400*(slot%8);
+            float cz=slot>=32?1800:1200-800*(slot/8)+(slot==24?120:0);
+            i.p.xyz+=float3(cx,0,cz)-cellOrigin.xyz;
+            j=((int)depthCoef.z-1)*4;
+        }
+        float3 x=treeRows[j].xyz, y=treeRows[j+1].xyz, z=treeRows[j+2].xyz;
+        float3 e=treeRows[j+3].xyz+(x*i.p.x+y*i.p.y+z*i.p.z)/32768.;
+        float w=-e.z;
+        float2 ndc=e.xy*lens.xy+e.z*lens.zw;
+        o.pos=float4(ndc.x/wide,ndc.y,(e.z*depthCoef.x+depthCoef.y+w)*.5,w);
+        if(treeRows[j+3].w<.5)o.pos=float4(0,0,-2,1);
+        o.height=i.p.y/32768.;o.eyeZ=w;
+        o.n=float4(x*i.n.x+y*i.n.y+z*i.n.z,i.n.w);
+        o.a=i.a;
+        if(!shrub)o.a.w=saturate((at.y-i.q.y*.001)/24);
+        o.q=i.q;
+        return o;
+    }
     float w = i.p.w;
     float nx = (i.p.x / 256.0 - 1.0) / wide, ny = 1.0 - i.p.y / 256.0;
     o.pos = float4(nx * w, ny * w, i.p.z * w, w);
     o.height=0; o.eyeZ=w;
     if(casting>0)o.pos=castPoint(i.p.xyz,o.height);
-    else if((lamp.w>0 || airDir.w>0) && (i.n.w==2 || i.n.w>=4)){
+    else if((lamp.w>0 || airDir.w>0) && (i.n.w==2 || (i.n.w>=4 && i.n.w<30.5))){
         float3 eye=float3((float2(nx*wide,ny)+viewProj.zw)*w/viewProj.xy,-w);
         o.height=dot(floorPlane,float4(eye,1));
     }
@@ -285,24 +343,97 @@ float4 shade(VO i) {
     if (blend && mame_blend < 0.5 && max(rgb.r, max(rgb.g, rgb.b)) <= 0.0) return float4(0, 0, 0, 0);
     return premul(float4(rgb, blend ? 0.5 : 1.0));
 }
-float4 ps(VO i) : SV_Target {
+ )"
+#include "room_shader.h"
+#include "inn_shader.h"
+#include "maple_shader.h"
+#include "snow_shader.h"
+R"(
+float4 ps(VO i,out float4 mask:SV_Target1) : SV_Target0 {
+    mask=0;
     if(casting>0){
         if((i.q.y&32)==0 && !texel(i.q.y&15,(i.q.y&16)!=0,(int)(i.a.y*1024),(int)(i.a.x*1024)))discard;
         return float4(density(i.height),0,0,1);
     }
-    if(i.n.w>6.5){
+    if(i.n.w>34.5)return winterGround(i);
+    if(i.n.w>32.5){
+        // Directional fibre streaks follow the helical strands. Fade out
+        // unresolved yarn detail before it can flicker in the wide shot.
+        float yarn=i.a.x*7+i.a.y*.57;
+        float fine=1-smoothstep(.15,.64,fwidth(yarn));
+        float thread=sin(yarn*6.283185+1.6*sin(i.a.y*2+i.a.x*12.566));
+        float3 N=normalize(i.n.xyz);
+        float3 L=normalize(float3(-.42,.84,.36));
+        float facing=saturate(dot(N,L));
+        float soft=saturate(.5+.5*N.y);
+        float3 dark=resolve(0x408u).rgb,mid=resolve(0x405u).rgb,high=resolve(0x401u).rgb;
+        float3 albedo=lerp(mid,high,.70);
+        float light=(.37+.54*facing+.32*soft)*i.a.z*i.a.w;
+        float sheen=smoothstep(.25,.95,N.y)*saturate(N.z+.3)*i.a.z;
+        float3 col=lerp(dark*.38,albedo,light)*(.98+.16*fine*thread);
+        col+=high*sheen*.18;
+        col*=float3(1.085,.97,.77);
+        if(scene>0)col=lightSurface(col,N,2,i.eyeZ,0);
+        return inAir(float4(saturate(col),1),i.pos,i.height,i.eyeZ,i.q.x);
+    }
+    if(i.n.w>31.5){
+        // Premultiplied foreground, with a fine, tapering amber midrib.
+        float vein=(1-smoothstep(.004,.017+fwidth(i.n.y)*.42,abs(i.n.y)))*(1-i.n.x);
+        float3 col=i.a.rgb+float3(.17,.22,.042)*vein;
+        return float4(col*i.a.w,i.a.w);
+    }
+    if(i.n.w>30.5)return float4(i.a.rgb,1);
+    if(i.n.w>28.5){
+        float3 color=i.a.rgb;
+        float3 N=normalize(i.n.xyz);
+        float lift=i.n.w>29.5?0:i.a.w;
+        if(i.n.w>29.5 && i.a.w<1.01){
+            float rib=1-smoothstep(.02,.065+fwidth(i.a.w)*.48,i.a.w);
+            color+=rib*color*float3(.28,.16,.045);
+            color*=1-.12*smoothstep(.76,.98,i.a.w);
+        }
+        if(scene>0)color=lightSurface(color,N,2,i.eyeZ,0);
+        if(lamp.w>0){
+            float incidence=dot(N,normalize(lamp.xyz));
+            color*=lerp(clamp(.85+.28*incidence,.62,1.15),.98+.19*abs(incidence),lift);
+            color=receive(color,i.pos.xy,i.height);
+        }
+        return inAir(float4(saturate(color),1),i.pos,i.height,i.eyeZ,0);
+    }
+    bool room=i.n.w>10.5;
+    if(!room && i.n.w>6.5){
         bool maple=(i.q.x&65535u)==0x470u;
         float3 leaf=maple?resolve(0x474u).rgb:resolve(0x45bu).rgb*float3(1.,1.23,1.);
         float3 tip=maple?resolve(0x471u).rgb:resolve(0x45au).rgb*float3(1.36,1.67,1.7);
         float3 rgb=lerp(leaf*.28,tip,saturate(i.a.x))*i.a.y;
+        if((i.q.x&65535u)==0x47fu){
+            float h=saturate(i.a.x);
+            float3 blade=lerp(float3(.135,.247,.324),float3(.47,.665,.765),smoothstep(.0,.74,h));
+            float3 rime=lerp(float3(.83,.937,1),float3(.99,.99,1),h);
+            rgb=lerp(blade*i.a.y,rime*(.74+.26*i.a.y),smoothstep(.49,.98,h));
+        }
+        if(maple && boardAxis.w==3)rgb=lerp(float3(.055,.14,.019),float3(.46,.65,.14),saturate(i.a.x))*i.a.y;
         if(scene>0)rgb=lightSurface(rgb,float3(0,.98,.19),2,rcp(max(i.pos.w,1e-6)),0);
         if(lamp.w>0)rgb=receive(rgb,i.pos.xy,i.height);
         return inAir(float4(saturate(rgb),1),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
     }
-    if(i.n.w>4.5)return inAir(courtyard(i),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
-    if(i.n.w>3.5)return inAir(planks(i),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
-    if(lamp.w>0 && i.n.w>2.5)discard;
+    if(!room && i.n.w>4.5)return inAir(courtyard(i),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
+    if(!room && i.n.w>3.5)return inAir(planks(i),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
+    if(!room && lamp.w>0 && i.n.w>2.5)discard;
+    // Sample once for the live inlays and native cutouts, including the hatch.
+    // The forest uses a continuous terrain chart. Old ROM cutouts are not in that coordinate system.
+    if(i.n.w>27.5){
+        float3 floorRGB=forestGround(i);
+        if(scene>0)floorRGB=lightSurface(floorRGB,i.n.xyz,2,i.eyeZ,0);
+        if(lamp.w>0)floorRGB=receive(floorRGB,i.pos.xy,i.height);
+        return inAir(float4(saturate(floorRGB),1),i.pos,i.height,i.eyeZ,0);
+    }
     float4 c = shade(i);
+    if(i.n.w>26.5)c.rgb=innRoad(i,c.rgb);
+    else if(room){
+        c.rgb=roomSurface(i,c.rgb);
+        i.n.w=2; // same lighting, contact shadow and fog path as ordinary scenery
+    }
     if(scene>0 && i.n.w>0 && i.n.w<2.5 && c.a>.99)
         c.rgb=lightSurface(c.rgb,i.n.xyz,i.n.w,rcp(max(i.pos.w,1e-6)),i.a.z);
     if(lamp.w>0 && i.n.w>1.5 && c.a>.99)c.rgb=receive(c.rgb,i.pos.xy,i.height);
@@ -319,6 +450,10 @@ float4 ps(VO i) : SV_Target {
 )";
 
 const char* kShaderComp = R"(
+Texture3D<float4> mistLUT : register(t6);
+Texture2DMS<float,4> distanceMS : register(t7);
+SamplerState fogClamp : register(s3);
+cbuffer Bridge : register(b1) { float4 basis[5],depthFog,refEye,refLens,refUp; };
 Texture2D<float4> below : register(t0);
 Texture2D<float4> over : register(t1);
 Texture2D<float4> hd : register(t2);
@@ -327,9 +462,10 @@ Texture2D<float4> over4 : register(t4);
 SamplerState sp : register(s0);
 SamplerState sl : register(s1);
 SamplerState slc : register(s2);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float inkOn,inkPad; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
 )"
 #include "air_shader.h"
+#include "haoh_ink.h"
 R"(
 // The in-front layer over what's behind it: its alpha says how (1 opaque, 0.75 a 50% blend, 0.5 additive, 0 nothing).
 float3 over_mix(float3 col, float4 o) {
@@ -397,6 +533,30 @@ float4 ps(VO i) : SV_Target {
         // as straight alpha (lerp) scaled the colour by the coverage twice: a dark outline round every 3D shape
         // over a bright 2D picture (SS64's start-up logo, Warriors Rage's floor against the backdrop).
         col = col * (1.0 - c.a) + c.rgb;
+        if(inkOn>0){
+            float2 at=wide>1.001 ? float2(i.uv.x+xscroll/(512.0*wide),i.uv.y) : float2(frac(uv.x+xscroll/512.0),uv.y);
+            col=inked(col,at);
+        }
+    }
+    if(zone.w>0){
+        // The same depth test as the real 3D target, including the HD body
+        // replacement. Stop integration at the first surface, never at the HUD.
+        float2 uv3=float2(i.uv.x+xscroll/(512*wide),i.uv.y);
+        if(wide<=1.001)uv3.x=frac(uv3.x);
+        int2 xy=int2(saturate(uv3)/invTarget);
+        float d=distanceMS.Load(xy,0);
+        float z=d>=.999999?depthFog.z:32768*depthFog.y/(2*d-1+depthFog.x);
+        // Remap the hit distance, never the ambient pattern. At the deck
+        // this cancels the camera dolly exactly. Closer fighters still
+        // occlude fog behind them, using the actual depth test.
+        float2 ndc=(i.uv-.5)*float2(2*wide,-2);
+        float3 quiet=float3((ndc+refLens.zw)/refLens.xy,-1);
+        float3 live=float3((ndc+float2(2*wide*refEye.w,0)+basis[4].zw)/basis[4].xy,-1);
+        float ratio=clamp(basis[3].y*max(.02,-dot(quiet,refUp.xyz))/
+           (refEye.y*max(.02,-dot(live,basis[1].xyz))),.32,3.6);
+        float stopZ=d>=.999999?depthFog.z:z/ratio;
+        float4 fog=mistLUT.SampleLevel(fogClamp,float3(i.uv,saturate(stopZ/depthFog.z)-.5*depthFog.w),0);
+        col=col*fog.a+fog.rgb;
     }
     // In-front 2D layer: alpha encodes how it combines with what's behind:
     // 1 = opaque, 0.75 = 50% blend, 0.5 = additive, 0 = nothing.
@@ -445,7 +605,11 @@ ID3DBlob* compile(const char* src, const char* entry, const char* target) {
         if (!g_compile) { fprintf(stderr, "[hd] d3dcompiler_47.dll not available\n"); return nullptr; }
     }
     ID3DBlob *code = nullptr, *err = nullptr;
-    HRESULT hr = g_compile(src, strlen(src), "hd3d", nullptr, nullptr, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
+    const auto started=GetTickCount64();
+    HRESULT hr = g_compile(src, strlen(src), "hd3d", nullptr, nullptr, entry, target, (!strcmp(entry,"hps") || !strcmp(entry,"cps"))?D3DCOMPILE_OPTIMIZATION_LEVEL1:D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
+    // Report real compilation progress even when several shaders initialize on one frame.
+    fe_shader_ready();
+    if(std::getenv("SS64_D3_TIMINGS")) fprintf(stderr,"[hd] %s %llu ms\n",entry,GetTickCount64()-started);
     if (FAILED(hr)) {
         fprintf(stderr, "[hd] shader %s failed: %s\n", entry, err ? (const char*)err->GetBufferPointer() : "?");
         release(err);
@@ -475,17 +639,39 @@ void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
 
 #include "gekko_d3d.h"
 #include "haoh_draw.h"
+#include "haoh_mask.h"
+#include "cast_draw.h"
 #include "plane_pass.h"
 #include "deck_loader.h"
 #include "air_profiles.h"
 
+#include "dust_draw.h"
+#include "leaf_gpu.h"
+#include "maple_draw.h"
+#include "snow_draw.h"
+#include "snow_tracks.h"
+#include "flurry.h"
+#include "maple_garden.h"
+#include "rope_draw.h"
+#include "mist_gpu.h"
+#include "maple_front.h"
 void release_all() {
+    valley::reset();
+    railing::clear();
+    garden::clear();
+    flurry::destroy();
+    snowtracks::clear();
+    snowgrid::clear();
+    fallen::clear();
+    dust_pass::destroy();
     oak::reset();
     shadeplane::reset();
+    cast::reset();
     haoh::reset();
     gekko_pass::clear();
     release(g_srv_rom); release(g_tex_rom); release(g_srv_pal); release(g_tex_pal);
     release(g_srv_below); release(g_tex_below); release(g_srv_over); release(g_tex_over);
+    celmask::reset();
     release(g_rtv_ms); release(g_rt_ms); release(g_dsv_ms); release(g_ds_ms); release(g_srv_res); release(g_rt_res);
     g_rt_w = g_rt_h = g_rt_samples = 0;
     release(g_vs3d); release(g_ps3d); release(g_il3d); release(g_vsfs); release(g_pscomp); release(g_ps2x);
@@ -496,6 +682,23 @@ void release_all() {
     release(g_echo_equal); release(g_depth_only);
     release(g_bs_off); release(g_bs_3dblend); release(g_samp_point); release(g_samp_linear); release(g_samp_linear_clamp);
     g_dev = nullptr; g_ctx = nullptr;
+}
+
+// The larger stage shader can take several seconds to compile on first use.
+bool create_stage_ps(){
+#if __has_include("stage_ps.inc")
+#include "stage_ps.inc"
+    if(!std::strcmp(stageSource,kShader3D) &&
+       SUCCEEDED(g_dev->CreatePixelShader(stageCode,sizeof(stageCode),nullptr,&g_ps3d))){
+        if(std::getenv("SS64_SUN_LOG"))fprintf(stderr,"[hd] embedded stage shader ready\n");
+        return true;
+    }
+#endif
+    ID3DBlob* b=compile(kShader3D,"ps","ps_5_0");
+    if(!b)return false;
+    const bool ok=SUCCEEDED(g_dev->CreatePixelShader(b->GetBufferPointer(),b->GetBufferSize(),nullptr,&g_ps3d));
+    release(b);
+    return ok;
 }
 
 bool init_once() {
@@ -535,9 +738,7 @@ bool init_once() {
     };
     if (FAILED(g_dev->CreateInputLayout(il, 4, b->GetBufferPointer(), b->GetBufferSize(), &g_il3d))) return false;
     release(b);
-    b = compile(kShader3D, "ps", "ps_5_0");
-    if (!b || FAILED(g_dev->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &g_ps3d))) return false;
-    release(b);
+    if(!create_stage_ps())return false;
     b = compile(kShaderComp, "vs", "vs_5_0");
     if (!b || FAILED(g_dev->CreateVertexShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &g_vsfs))) return false;
     release(b);
@@ -685,6 +886,9 @@ bool wide_scene(const HdLayers& L, const HdTri* tris, size_t ntri) {
 
 bool ensure_targets(int w, int h, int samples) {
     if (w == g_rt_w && h == g_rt_h && samples == g_rt_samples && g_rtv_ms && g_dsv_ms && g_srv_res) return true;
+    cast::resize();
+    celmask::reset();
+    release(valley::depthView);
     release(g_rtv_ms); release(g_rt_ms); release(g_dsv_ms); release(g_ds_ms); release(g_srv_res); release(g_rt_res);
     g_rt_w = g_rt_h = g_rt_samples = 0;       // nothing usable until all three are made again
     UINT q = 0;
@@ -693,8 +897,27 @@ bool ensure_targets(int w, int h, int samples) {
     d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = samples; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_RENDER_TARGET;
     if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_rt_ms)) || FAILED(g_dev->CreateRenderTargetView(g_rt_ms, nullptr, &g_rtv_ms))) return false;
-    d.Format = DXGI_FORMAT_D32_FLOAT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-    if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_ds_ms)) || FAILED(g_dev->CreateDepthStencilView(g_ds_ms, nullptr, &g_dsv_ms))) return false;
+    // Keep the ordinary D32 path available on devices without an MSAA
+    // shader-readable depth surface. The ink mask remains on t5.
+    if(samples==4){
+        d.Format=DXGI_FORMAT_R32_TYPELESS;
+        d.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+        D3D11_DEPTH_STENCIL_VIEW_DESC dv={};
+        dv.Format=DXGI_FORMAT_D32_FLOAT;
+        dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DMS;
+        if(SUCCEEDED(g_dev->CreateTexture2D(&d,nullptr,&g_ds_ms)) &&
+           SUCCEEDED(g_dev->CreateDepthStencilView(g_ds_ms,&dv,&g_dsv_ms))){
+            D3D11_SHADER_RESOURCE_VIEW_DESC sv={};
+            sv.Format=DXGI_FORMAT_R32_FLOAT;sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DMS;
+            g_dev->CreateShaderResourceView(g_ds_ms,&sv,&valley::depthView);
+        }
+    }
+    if(!g_dsv_ms){
+        release(g_ds_ms);
+        d.Format=DXGI_FORMAT_D32_FLOAT;d.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+        if(FAILED(g_dev->CreateTexture2D(&d,nullptr,&g_ds_ms)) ||
+           FAILED(g_dev->CreateDepthStencilView(g_ds_ms,nullptr,&g_dsv_ms)))return false;
+    }
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_rt_res)) || FAILED(g_dev->CreateShaderResourceView(g_rt_res, nullptr, &g_srv_res))) return false;
     g_rt_w = w; g_rt_h = h; g_rt_samples = samples;
@@ -770,16 +993,43 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     if (mode2d == 4 && !ensure_upscale()) mode2d = 3;   // (no memory for the 4x layers: smooth scaling without them)
     Consts c = {(float)vw, (float)vh, (float)L.xscroll, L.enable3d ? 1.0f : 0.0f, L.palbase, 1u, (uint32_t)(fe_setting_filter() == 1), wide,
                 (float)L.margin, (float)HD_LAYER_MAX_W, mame_blend() ? 1.0f : 0.0f, mode2d, trail_opacity::factor(),0,0,0};
+
     const unsigned arenaID=sun::allowed()?hw_read8(0x8006a30du):0;
-    const bool torii=arenaID==3 && ntri && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==6;});
+    // Day shrine and Firefly share both floor meshes. ID 0 also occurs
+    // outside the shrine, so require a tagged mesh before loading a map.
+    const bool shrine=(arenaID==0 || arenaID==3) && sun::allowed() && L.arena && L.enable3d && ntri;
+    const bool torii=shrine && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==6;});
+    const bool yard=shrine && !torii && sun::wood() &&
+        std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==5;});
     const bool woodBridge=arenaID==10 || arenaID==14;
-    oak::Material* material=woodBridge ? &oak::bridge : arenaID==3 ? (torii?&oak::torii:&oak::yard) : nullptr;
+    unsigned chart=0;
+    if((rooms::floorFor(arenaID) || rooms::additional(arenaID)) && sun::wood() && L.arena && L.enable3d){
+        for(size_t j=0;j<ntri;++j){
+            unsigned id=tris[j].surface;
+            if(!rooms::tagged(id))continue;
+            if(rooms::wall(id))chart=rooms::floorFor(arenaID);
+            else {chart=id==rooms::Rug ? rooms::Ship : id;break;}
+        }
+    }
+    const bool road=arenaID==12 && ntri && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==27;});
+    const bool forest=arenaID==2 && ntri && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==28;});
+    const bool winter=(arenaID==15 || arenaID==2) && ntri &&
+        std::any_of(tris,tris+ntri,[](const HdTri& t){return t.surface==35;});
+    oak::Material* material=winter ? &oak::winter : forest ? &oak::maple : road ? &oak::road : chart ? (rooms::terrain(chart)?&oak::terrain:&oak::rooms) :
+        woodBridge ? &oak::bridge : torii ? &oak::torii : yard ? &oak::yard : nullptr;
     unsigned surfaceID=0;
     if(material && sun::wood() && L.arena && L.enable3d && !netplay_active() && material->ensure())
-        surfaceID=woodBridge?4:torii?6:5;
+        surfaceID=winter?35:forest?28:road?27:chart?chart:woodBridge?4:torii?6:5;
     if(surfaceID && plane::picture.axes){
         memcpy(c.boardAxis,plane::picture.right,3*sizeof(float)); c.boardAxis[3]=1;
     }
+    const bool spring=grove::picture.depth[3]!=0;
+    const bool leaves=surfaceID==28 && !spring && fallen::ready();
+    if(leaves)c.boardAxis[3]=2;
+    if(surfaceID==28 && spring)c.boardAxis[3]=3;
+    const bool icyHedge=surfaceID==35;
+    const bool shrubs=(leaves || (surfaceID==28 && spring) || icyHedge) &&
+                      garden::ready(spring,icyHedge);
     if ((sun::enabled() || sun::airOn()) && L.arena && L.enable3d && !netplay_active()) {
         const unsigned frame=hw_frame_number();
         const int stage=hw_read8(0x8006a30du);
@@ -794,6 +1044,14 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         if(log)fprintf(stderr,"[plane] frame=%u round=%d native=%zu offset=%.5f lamp=%.2f %.2f %.2f alpha=%.2f\n",frame,int(c.roundIndex)+1,plane::picture.body.size(),c.floorPlane[3],c.lamp[0],c.lamp[1],c.lamp[2],c.lamp[3]);
         if(log)fprintf(stderr,"[sun] %u scene %d L %.3f %.3f %.3f power %.4f\n",frame,stage,c.nativeSun[0],c.nativeSun[1],c.nativeSun[2],c.nativeSun[3]);
     }
+    const bool mistOn=arenaID==14 && sun::environment() && L.arena && L.enable3d && !netplay_active() &&
+        mist::picture.valid && mist::mode() && hw_read8(0x8006a503u)==1;
+    const bool wantCel=g_settings.haoh_d3 && g_settings.hd_characters && L.enable3d && ntri &&
+        !netplay_active() && std::any_of(tris,tris+ntri,[](const HdTri& t){return t.texIndex==0xff;});
+    haoh::beginFrame(wantCel);
+    const bool castCel=cast::begin(wantCel,tris,ntri);
+    const bool ink=(haoh::cel || castCel) && celmask::ensure();
+    c.invTarget[2]=ink?1.f:0.f;
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &c, sizeof(c)); g_ctx->Unmap(g_cb, 0); }
 
@@ -803,13 +1061,21 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     g_ctx->ClearRenderTargetView(g_rtv_ms, clear0);
     g_ctx->ClearDepthStencilView(g_dsv_ms, D3D11_CLEAR_DEPTH, 1.0f, 0);
     if (L.enable3d && ntri) {
-        const bool planted=sun::wood() && L.arena && !netplay_active() && (arenaID==2 || surfaceID==5);
-        unsigned deckTriangles=0, grassTriangles=0;
+        const bool planted=sun::wood() && L.arena && !netplay_active() && (arenaID==2 || arenaID==15 || surfaceID==5);
+        unsigned deckTriangles=0, grassTriangles=0, wallTriangles=0,ropeMask=0,railFaces=0;
+        const bool ropeOn=woodBridge && surfaceID==4 && !getenv("SS64_NATIVE_RAIL");
         std::vector<GpuVert> verts(ntri * 3);
         for (size_t i = 0; i < ntri; i++) {
             const HdTri& t = tris[i];
             if(t.texIndex==0xff)continue;
+            const bool rail=t.surface>=40 && t.surface<60;
+            if(rail && ropeOn && !t.arc_phase && !t.echo && !t.effect_alpha &&
+               hemp::picture.cell[t.surface-40].m[15]>.5f && railing::ready()){
+                ropeMask|=1u<<(t.surface-40);++railFaces;
+                continue;
+            }
             if(t.surface==8 && planted)continue;
+            if(t.surface==30 && shrubs)continue;
             if(t.surface==7){
                 if(!planted)continue;
                 ++grassTriangles;
@@ -821,7 +1087,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                                    | (custom_palette(t.arc_phase) ? 128u : 0u);
             const uint32_t p0 = (t.palOffset & 0xffff) | (custom_palette(t.arc_phase) ? (arc_color(t.arc_phase)<<24) : 0u) | ((t.arc_phase ? (uint32_t)(arc_opacity(t.arc_phase)*255.f+.5f) : (uint32_t)t.colorIndex) << 16);
             // Bits 20-21 are outside the page index and the blend flags.
-            const unsigned part=woodBridge ? (t.surface==10?2u:(t.surface==4 || t.surface==9)?1u:0u) : 0u;
+            const unsigned part=woodBridge ? ((t.surface==10 || (rail && t.surface>=48))?2u:(t.surface==4 || t.surface==9 || rail)?1u:0u) : 0u;
             const uint32_t p1 = t.texPageSmall | (part<<20) | ((uint32_t)(t.texIndex & 15) << 16) | (flags << 24);
             uint32_t p2 = t.texscrollx | ((uint32_t)t.texscrolly << 16);
             uint32_t p3 = t.tex_mask_x | ((uint32_t)t.tex_mask_y << 16);
@@ -838,25 +1104,38 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
                 // the finisher pose (1..7), zero for all other strips.
                 p2=seiko::active(t.arc_phase) ? t.arc_phase-seiko::first+1 : 0;
             }
-            const bool deck=surfaceID && t.surface==surfaceID && !t.echo && !t.effect_alpha && !t.arc_phase;
-            if(deck)++deckTriangles;
-            const float surface=t.surface==7?7.f:t.surface>=4?(deck?float(t.surface):2.f):t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
+            const bool eligible=surfaceID && !t.echo && !t.effect_alpha && !t.arc_phase;
+            const bool room=eligible && chart && rooms::tagged(t.surface) &&
+                rooms::terrain(t.surface)==rooms::terrain(chart);
+            const bool deck=eligible && !chart && t.surface==surfaceID;
+            if(room && rooms::wall(t.surface))++wallTriangles;
+            if(deck || room)++deckTriangles;
+            const float surface=t.surface==7?7.f:t.surface>=4?((deck || room)?float(t.surface):2.f):t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
             for (int k = 0; k < 3; k++) {
                 const HdVert& v = t.v[k];
                 // Flat polygons interpolate z linearly in screen space (MAME): use w = 1.
                 const float w = t.flat ? 1.0f : (v.w > 1e-6f ? v.w : 1e-6f);
-                verts[i * 3 + k] = {v.x, v.y, v.z, w, deck?v.boardU:v.s, deck?v.boardV:v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, v.nx,v.ny,v.nz,surface, p0, p1, p2, p3};
+                verts[i * 3 + k] = {v.x, v.y, v.z, w, deck && !road?v.boardU:v.s, deck && !road?v.boardV:v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, deck && road?v.boardU:v.nx,deck && road?v.boardV:v.ny,v.nz,surface, p0, p1, p2, p3};
             }
         }
         static const bool reportDeck=std::getenv("SS64_SUN_LOG")!=nullptr;
+        if(reportDeck && chart)fprintf(stderr,"[rooms] frame %u stage %u floor %u wall %u\n",
+            hw_frame_number(),arenaID,deckTriangles-wallTriangles,wallTriangles);
         if(reportDeck)fprintf(stderr,"[deck] frame %u active %d triangles %u surface %u grass %u\n",hw_frame_number(),int(surfaceID!=0),deckTriangles,surfaceID,grassTriangles);
         bool hdCaster=false;
         if(c.lamp[3]>0){
             auto& shot=plane::picture;
-            hdCaster=!shot.backup.empty() && g_settings.hd_characters && haoh::ensure();
+            hdCaster=!shot.backup.empty() && g_settings.hd_characters && haoh::ensure() &&
+                std::all_of(tris,tris+ntri,[](const HdTri& t){return t.texIndex!=0xff || cast::drawable(t);});
             shadeplane::append(verts,shot.body);
             if(!hdCaster)shadeplane::append(verts,shot.backup);
         }
+        const UINT sky=UINT(verts.size());
+        if(breeze::count)garden::sky(verts,L.xscroll,wide);
+        const UINT afterSky=UINT(verts.size());
+        if(sun::environment() && !spring && (breeze::frontCount || (forest && breeze::ticks)))
+            garden::foreground(verts,L.xscroll,wide);
+        const UINT afterFront=UINT(verts.size());
         const size_t bytes = verts.size() * sizeof(GpuVert);
         if (bytes > g_vb_cap) {
             release(g_vb);
@@ -883,8 +1162,23 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
         g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
 
-        if(c.lamp[3]>0)shadeplane::render(tris,ntri,c,vp,UINT(verts.size()-ntri*3),hdCaster);
+        if(c.lamp[3]>0)shadeplane::render(tris,ntri,c,vp,sky-UINT(ntri*3),hdCaster);
         if(deckTriangles){g_ctx->PSSetShaderResources(4,1,&material->srv);g_ctx->PSSetSamplers(4,1,&material->sampler);}
+        if(afterSky>sky){
+            D3D11_RECT clip{0,0,rw,rh};
+            g_ctx->RSSetScissorRects(1,&clip);
+            g_ctx->OMSetDepthStencilState(g_dss_off,0);
+            g_ctx->Draw(afterSky-sky,sky);
+            g_ctx->OMSetDepthStencilState(g_dss_3d,0);
+        }
+        if(surfaceID==35 && deckTriangles)snowtracks::bind();
+        if(surfaceID==35 && deckTriangles && snowbank::picture.depth[2])
+            snowgrid::draw(stride,off,rw,rh);
+        if(leaves && deckTriangles)fallen::draw(stride,off,rw,rh);
+        if(shrubs && deckTriangles)garden::draw(stride,off,rw,rh);
+        if(ropeMask)railing::draw(ropeMask,stride,off,rw,rh);
+        if(woodBridge && reportDeck)fprintf(stderr,"[railing] %u stage %u mask %02x faces %u\n",hw_frame_number(),arenaID,ropeMask,railFaces);
+        if(ink)celmask::bind();
         // Draw in order, one call per run of triangles sharing a clip rectangle and blend mode.
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
@@ -908,11 +1202,11 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }   // full-screen view: the whole width
             g_ctx->RSSetScissorRects(1, &r);
             if(a.texIndex==0xff){
-                if(g_settings.hd_characters && haoh::ensure())haoh::draw(a,upper);
+                if(g_settings.hd_characters && (cast::actor(a)||haoh::ensure()))cast::draw(a,upper,false);
                 upper=&a;
                 start=end;continue;
             }
-            if(backup(a) && g_settings.hd_characters && haoh::ready){start=end;continue;}
+            if(backup(a) && g_settings.hd_characters && upper && cast::drawable(*upper)){start=end;continue;}
             if (a.echo || a.effect_alpha) {
                 // Blend the nearest visible surface once, including multi-panel smoke.
                 g_ctx->OMSetDepthStencilState(g_dss_3d, 0);
@@ -924,15 +1218,37 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             g_ctx->Draw((UINT)((end - start) * 3), (UINT)(start * 3));
             start = end;
         }
+        if(ink)g_ctx->OMSetRenderTargets(1,&g_rtv_ms,g_dsv_ms);
+        if(afterFront>afterSky){
+            D3D11_RECT clip{0,0,rw,rh};
+            g_ctx->RSSetScissorRects(1,&clip);
+            g_ctx->OMSetDepthStencilState(g_dss_off,0);
+            g_ctx->OMSetBlendState(g_bs_3dblend,nullptr,0xffffffff);
+            g_ctx->Draw(afterFront-afterSky,afterSky);
+        }
         gekko_pass::draw(jets,x0,sx,sy,rw);
+        if(surfaceID==35 && deckTriangles)snowtracks::unbind();
+        if(dust_frame::n && (!dust_frame::list[0].tint[3] || surfaceID==35))dust_pass::draw(wide,rw,rh);
+        if(snowbank::snowfall && winter && L.arena && snowbank::picture.depth[2])
+            flurry::draw(wide,rw,rh,arenaID==2);
         ID3D11ShaderResourceView* none[3] = {};
         g_ctx->PSSetShaderResources(0, 3, none);
         if(deckTriangles)g_ctx->PSSetShaderResources(4,1,none);
+        if(leaves){
+            g_ctx->VSSetShaderResources(5,1,none);
+            g_ctx->PSSetShaderResources(6,1,none);
+        }
     }
     g_ctx->OMSetBlendState(g_bs_off, nullptr, 0xffffffff);
+    if(ink)celmask::finish();
+    snowtracks::usage(arenaID);
     if (g_rt_samples > 1) g_ctx->ResolveSubresource(g_rt_res, 0, g_rt_ms, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
     else g_ctx->CopyResource(g_rt_res, g_rt_ms);
 
+    bool hasMist=mistOn && valley::update(c,hw_frame_number());
+    if(hasMist && SUCCEEDED(g_ctx->Map(g_cb,0,D3D11_MAP_WRITE_DISCARD,0,&m))){
+        memcpy(m.pData,&c,sizeof(c));g_ctx->Unmap(g_cb,0);
+    }
     if (mode2d == 4) upscale_layers();
 
     // ---- composite into the picture area of the back buffer ----
@@ -948,18 +1264,29 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     g_ctx->PSSetShader(g_pscomp, nullptr, 0);
     ID3D11ShaderResourceView* srvs[5] = {g_srv_below, g_srv_over, g_srv_res, g_up_srv[0][1], g_up_srv[1][1]};
     g_ctx->PSSetShaderResources(0, 5, srvs);
+    if(ink)g_ctx->PSSetShaderResources(5,1,&celmask::srv);
+    if(hasMist)valley::bind();
     ID3D11SamplerState* samps[3] = {g_samp_point, g_samp_linear, g_samp_linear_clamp};
     g_ctx->PSSetSamplers(0, 3, samps);
     g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
     g_ctx->Draw(3, 0);
-    ID3D11ShaderResourceView* none[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-    g_ctx->PSSetShaderResources(0, 5, none);
+    ID3D11ShaderResourceView* none[6] = {};
+    g_ctx->PSSetShaderResources(0, 6, none);
+    if(hasMist)valley::unbind();
     return true;
 }
 
 } // namespace
 
-bool haoh_has_block(uint32_t id) {return haoh::library().find(id).n!=0;}
+bool haoh_has_block(uint32_t id,unsigned fighter) {
+    if(fighter){
+        const int who=cast::actor(id,fighter);
+        return who && g_settings.haoh_d3 && fighter==cast::fighterID(who) &&
+               cast::bundle(who).find(id);
+    }
+    if(id==0x130bc3)return g_settings.haoh_d3 && haoh::library().loaded && haoh::celLibrary().find(id).n;
+    return haoh::library().find(id).n!=0;
+}
 float hd3d_wide_factor(void) { return g_hd_wide; }
 
 void hd3d_install(void) { fe_set_hd_draw(hd_draw); }

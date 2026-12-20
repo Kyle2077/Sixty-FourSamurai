@@ -50,6 +50,8 @@ static void skySource(const HdLayers& L,Consts& c){
 static void set(Consts& c,const HdLayers& L,unsigned stage,bool gate){
     if(c.zone[0] && !c.zone[1])return;
     auto p=choose(stage,unsigned(c.roundIndex),gate);
+    if(stage==2 && c.boardAxis[3]==3)
+        p={{.48f,.64f,.46f},3.4f,.006f,6.f,0.f,.19f,{1.f,.93f,.65f},.16f};
     for(int i=0;i<3;++i){c.haze[i]=p.tint[i];c.glow[i]=p.light[i];}
     c.haze[3]=p.extinction; c.glow[3]=p.gain;
     c.mistBand[0]=1.f/p.thickness;c.mistBand[1]=p.low;c.mistBand[2]=p.level;c.mistBand[3]=p.sky;

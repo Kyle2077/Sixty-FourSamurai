@@ -12,8 +12,12 @@ Settings g_settings;
 void settings_defaults(Settings* s) {
     memset(s, 0, sizeof *s);
     s->window_size = 2;            // 1195x896: two screen lines per arcade line
+    s->menu_language = 0;
+    s->enhanced_stages = 1;
+    s->stage_effects = 1;
     s->stage_lighting = 1;
     s->stage_air = 1;
+    s->haoh_d3 = 1;
     s->hd_stages = 1;
     s->enhanced = 1;
     s->enhanced_visual_effects = 1;
@@ -54,9 +58,13 @@ static const struct { const char* key; size_t ofs; int lo, hi; } k_fields[] = {
     {"picture_shape", offsetof(Settings, aspect), 0, 3},
     {"widescreen_hud_edges", offsetof(Settings, hud_edges), 0, 1},
     {"enhanced_graphics", offsetof(Settings, enhanced), 0, 1},
+    {"menu_language", offsetof(Settings, menu_language), 0, 1},
+    {"enhanced_stages", offsetof(Settings, enhanced_stages), 0, 1},
+    {"stage_effects", offsetof(Settings, stage_effects), 0, 1},
     {"stage_lighting", offsetof(Settings, stage_lighting), 0, 1},
     {"stage_air", offsetof(Settings, stage_air), 0, 1},
     {"hd_stages", offsetof(Settings, hd_stages), 0, 1},
+    {"haoh_d3", offsetof(Settings, haoh_d3), 0, 1},
     {"hd_characters", offsetof(Settings, hd_characters), 0, 1},
     {"enhanced_visual_effects", offsetof(Settings, enhanced_visual_effects), 0, 1},
     {"sogetsu_water_replacement", offsetof(Settings, sogetsu_water_replacement), 0, 1},

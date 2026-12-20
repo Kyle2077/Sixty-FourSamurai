@@ -7,20 +7,50 @@ using Key = std::tuple<u32,u16,u16,u32,int>;
 static std::map<Key,Pose> previous, current;
 static std::map<Key,int> instances;
 static std::vector<HdTri> tris;
-static u32 stamp=~0u;
+static u32 stamp=~0u, lastTick=0, lastPart=~0u, lastSelect=0;
 static unsigned matched=0, blocks=0;
-static bool enabled=false, adjacent=false;
+static bool stage=false, enabled=false, adjacent=false;
 static const bool trace=std::getenv("SS64_LOG_60")!=nullptr;
 
 static bool requested() {
     static const bool dump=std::getenv("SS64_DUMP_HD")!=nullptr;
     return g_settings.fights_60fps && g_settings.enhanced && !netplay_active()
         && (!g_video_cfg.headless || dump) && !savestate_skip_video()
-        && g_game.interpolate_fight != nullptr;
+        && !std::strcmp(g_game.name,"sams64");
+}
+static bool live(u32 f) {
+    // The stage flag can drop to 0 when a fight moves to another area.
+    const u32 select=hw_read32(0x8006A87Cu);
+    const u8 flag=hw_read8(0x8000DF28u);
+    const bool playing=hw_read8(0x8006A503u)==1 && !(g_game.debug_view && g_game.debug_view());
+    const bool selecting=select && select!=lastSelect;
+    if(!playing) stage=false;
+    else if(flag==2 || flag==3) stage=true;
+    else if(selecting) stage=false;
+    lastSelect=select;
+    const u32 part=hw_read32(0x8006A444u);
+    const bool hp=int32_t(hw_read32(0x8003DDD4u))>0 && int32_t(hw_read32(0x8003E0ACu))>0;
+    // Some arenas never raise the stage flag. Require two consecutive
+    // advances of the fight clock with a stable select timer to confirm play.
+    const bool step=lastPart<30 && part==(lastPart+1)%30;
+    const bool gap=f<stamp || f-stamp>12;
+    static u32 pending=0;
+    if(stage || !playing || flag!=0 || selecting || !hp || gap ||
+       hw_read32(0x8006A48Cu)==0) pending=0;
+    else if(step){
+        if(pending && f>pending && f-pending<12) stage=true;
+        pending=f;
+    }else if(part!=lastPart) pending=0;
+    if(!stage || !hp || gap) lastTick=0;
+    else if(step) lastTick=f;
+    lastPart=part;
+    if(trace && (f%120<2))
+        fprintf(stderr,"[ss60-gate] %u play=%d flag=%d stage=%d hp=%d part=%u last=%u\n",f,playing,flag,stage,hp,part,lastTick);
+    return stage && hp && lastTick && f-lastTick<12;
 }
 static void start(u32 f) {
     if(stamp==f) return;
-    const bool active=requested() && g_game.interpolate_fight();
+    const bool active=requested() && live(f);
     adjacent=enabled && active && f==stamp+2;
     enabled=active;
     stamp=f;
@@ -59,7 +89,7 @@ bool halfway(const float* a,const float* b,float* out) {
     return true;
 }
 static View prepare(u32 rom,u16 flags,const float* obj,int mount) {
-    View v{};
+    View v;
     if(!enabled) return v;
     Key key{rom,flags,m_paletteState3d,m_dl_upload,mount<<20};
     const int occurrence=instances[key]++;
@@ -107,7 +137,7 @@ static void project(const View& v, const polygon& p, u16 flags) {
         }
         vecmatmul4(normal,v.mv,a.normal);
         clip[i]={c[0],c[1],c[2],c[3],{a.texCoords[0],a.texCoords[1],l,normal[0],normal[1],normal[2]}};
-        if(p.surface>=4 && p.surface<=6){
+        if((p.surface>=4 && p.surface<=6) || p.surface==28 || p.surface==35){
             clip[i].p[6]=(p.bx+32768.f*a.worldCoords[2])/3240.f;
             clip[i].p[7]=(p.bz+32768.f*a.worldCoords[0])/(p.surface==4?1620.f:3240.f);
         }
@@ -123,10 +153,13 @@ static void project(const View& v, const polygon& p, u16 flags) {
         tris.push_back(t);
     }
 }
+static bool midpoint(u32 f) {
+    return adjacent && stamp+1==f && matched && !tris.empty() &&
+        !g_hd_tris.empty() && requested();
+}
 static bool present() {
     const u32 f=hw_frame_number();
-    const bool mid=adjacent && stamp+1==f && matched && !tris.empty() &&
-        !g_hd_tris.empty() && requested();
+    const bool mid=midpoint(f);
     if(trace && enabled)
         fprintf(stderr,"[ss60] %u %s %u/%u tris=%zu native=%zu\n",f,
                 mid?"mid":"native",matched,blocks,tris.size(),g_hd_tris.size());

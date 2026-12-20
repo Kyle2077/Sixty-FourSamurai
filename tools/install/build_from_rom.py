@@ -283,6 +283,12 @@ def compile_all(game, build, gen, hdr, clangxx, jobs, p0, p1, title):
     rt = os.path.join(SRC, "recomp", "runtime")
     odir = os.path.join(build, "obj")
     os.makedirs(odir, exist_ok=True)
+    if game == "sams64" and os.name == "nt":
+        try:
+            import stage_shader
+            say(f"Embedded stage shader ({stage_shader.build(rt, hdr)} bytes)")
+        except (ImportError, OSError, RuntimeError, IndexError) as err:
+            say(f"Using runtime shader compiler: {err}")
     inc = ["-I", rt, "-I", hdr, "-I", gen]
     tasks = []
     for f in sorted(os.listdir(gen)):

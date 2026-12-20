@@ -6,10 +6,11 @@
 namespace sun {
 inline bool allowed(){
     static const bool ss64=!std::strcmp(g_game.rom_folder,"sams64");
-    return ss64;
+    return ss64 && g_settings.enhanced_stages;
 }
 inline bool enabled(){return allowed() && g_settings.stage_lighting;}
 inline bool airOn(){return allowed() && g_settings.stage_air;}
+inline bool environment(){return allowed() && g_settings.stage_effects;}
 inline bool wood(){return allowed() && g_settings.hd_stages;}
 inline float light[4]{};
 inline unsigned stamp=~0u;

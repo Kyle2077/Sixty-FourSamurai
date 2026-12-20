@@ -4,6 +4,8 @@ struct Material {
 const wchar_t* filename;
 const char* magicTag;
 UINT height;
+const char* label;
+bool repeat=false;
 ID3D11ShaderResourceView* srv=nullptr;
 ID3D11SamplerState* sampler=nullptr;
 bool tried=false;
@@ -33,19 +35,24 @@ bool load(){
     g_ctx->GenerateMips(srv);
     D3D11_SAMPLER_DESC s={};
     s.Filter=D3D11_FILTER_ANISOTROPIC;s.MaxAnisotropy=8;
-    s.AddressU=s.AddressV=s.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+    s.AddressU=s.AddressV=s.AddressW=repeat?D3D11_TEXTURE_ADDRESS_WRAP:D3D11_TEXTURE_ADDRESS_CLAMP;
     s.ComparisonFunc=D3D11_COMPARISON_NEVER;s.MaxLOD=D3D11_FLOAT32_MAX;
     if(FAILED(g_dev->CreateSamplerState(&s,&sampler))){release(srv);return false;}
     return true;
 }
 bool ensure(){
     if(!tried){tried=true;bool ok=load();
-        fprintf(stderr,"[deck] %s\n",ok?(height==2048?"HD wood ready":magicTag[4]=='T'?"HD torii ready":"HD courtyard ready"):"material unavailable, native floor");}
+        fprintf(stderr,"[deck] %s\n",ok?label:"material unavailable, native floor");}
     return srv && sampler;
 }
 };
-Material bridge{L"bridge.wood","SS64OAK1",2048};
-Material yard{L"firefly.ground","SS64YRD1",4096};
-Material torii{L"torii.ground","SS64TOR1",4096};
-void reset(){bridge.reset();yard.reset();torii.reset();}
+Material bridge{L"bridge.wood","SS64OAK1",2048,"HD wood ready"};
+Material yard{L"firefly.ground","SS64YRD1",4096,"HD courtyard ready"};
+Material torii{L"torii.ground","SS64TOR1",4096,"HD torii ready"};
+Material rooms{L"rooms.ground","SS64RM01",4096,"HD rooms ready",true};
+Material terrain{L"terrain.ground","SS64TRN1",4096,"HD terrain ready",true};
+Material road{L"inn.ground","SS64DRT1",4096,"HD outdoor inn earth ready"};
+Material maple{L"maple.ground","SS64MPL1",4096,"HD maple forest ready"};
+Material winter{L"snow.ground","SS64ICE1",4096,"HD winter ground ready"};
+void reset(){winter.reset();maple.reset();road.reset();bridge.reset();yard.reset();torii.reset();rooms.reset();terrain.reset();}
 }

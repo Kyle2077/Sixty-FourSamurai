@@ -81,7 +81,7 @@ void render(const HdTri* tris,size_t n,const Consts& params,const D3D11_VIEWPORT
     if(hd){
         const HdTri* prev=nullptr;
         for(size_t j=0;j<n;j++)if(tris[j].texIndex==0xff){
-            haoh::draw(tris[j],prev);prev=tris+j;
+            cast::draw(tris[j],prev,true);prev=tris+j;
         }
     }
     g_ctx->OMSetRenderTargets(1,&g_rtv_ms,g_dsv_ms);

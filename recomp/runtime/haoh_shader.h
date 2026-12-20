@@ -1,11 +1,11 @@
 // HD-only Haohmaru pass. POS.w is material, ATTR.xyz is the normal,
 // ATTR.w / AUX.x are UV and AUX.yzw are the local sculpt coordinates.
 const char* kHaohShader=R"HAOH(
-cbuffer PoseData:register(b1){
+cbuffer PoseData:register(b3){
  float4 rowX,rowY,rowZ,proj,depthOff,bank,thighX,thighY,thighZ;
 };
 struct HIn {float4 p:POS;float4 a:ATTR;float4 b:AUX;};
-struct HOut {float4 pos:SV_Position;float h:TEXCOORD3;float3 n:NORMAL;float2 uv:TEXCOORD0;float3 local:TEXCOORD1;nointerpolation uint mat:TEXCOORD2;};
+struct HOut {float4 pos:SV_Position;float h:TEXCOORD3;float3 n:NORMAL;float eyeDepth:TEXCOORD4;float2 uv:TEXCOORD0;float3 local:TEXCOORD1;nointerpolation uint mat:TEXCOORD2;};
 HOut hvs(HIn i){
  HOut o;
  float4 p=float4(i.p.xyz/32768.0,1.0);
@@ -26,7 +26,7 @@ HOut hvs(HIn i){
  float2 xy=eye.xy*proj.xy+eye.z*proj.zw+float2(1,-1)*depthOff.zw*w/256.0;
  o.pos=float4(xy.x/wide,xy.y,(eye.z*depthOff.x+depthOff.y+w)*0.5,w);
  o.h=0; if(casting>0)o.pos=castPoint(eye,o.h);
- o.n=normal;
+ o.n=normal;o.eyeDepth=-eye.z;
  o.uv=float2(i.a.w,i.b.x);o.mat=(uint)i.p.w;o.local=i.b.yzw;
  return o;
 }
@@ -46,7 +46,11 @@ float3 haohTex(float2 uv){
  return acc/max(cov,.05);
 }
 float gaussH(float x){return exp(-x*x);}
-float4 hps(HOut i):SV_Target{
+)HAOH"
+#include "haoh_cel.h"
+R"HAOH(
+float4 hps(HOut i,out float4 mask:SV_Target1):SV_Target0{
+ mask=0;
  uint m=i.mat;
  if(casting>0){
     if((m==0 || m==7 || m==8 || m==9 || m==21) && !texel(0,false,(int)i.uv.x,(int)i.uv.y))discard;
@@ -108,6 +112,7 @@ float4 hps(HOut i):SV_Target{
    if(m==17)c*=.965-.105*(gaussH((t-.46)/.023)+.75*gaussH((t-.63)/.023));
    c*=1-.13*(1-smoothstep(-17,-11,Y));gloss*=.3;rim*=.3;
  }else c=swatch(5);
+ if(bank.w>0)return float4(celColor(i,c,N,mask),1);
  if(scene>0){
     float3 base=c*lerp(1.,light,.26)+swatch(1)*(.045*gloss);
     return float4(lightSurface(base,N,1,rcp(max(i.pos.w,1e-6)),0),1);

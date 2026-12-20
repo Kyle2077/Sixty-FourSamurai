@@ -3,20 +3,26 @@
 // optional D3D resources cannot be created. No per-triangle CPU skinning.
 namespace haoh_pose {
 static bool push(u32 id,u16 flags,const float* obj,const ss60::View& half) {
-    if(!g_settings.hd_characters || !g_settings.enhanced || !(flags&8) || id<0x130ba0 || id>0x130cb1 || (id-0x130ba0)%7 ||
+    // Poppy and some alternate hands use 0x10 without the fighter lighting bit.
+    const bool companion=id>=0x25f9fd && id<=0x25fb31;
+    const bool newCast=(id>=0x13154e && id<=0x1319c3) || (id>=0x131c7f && id<=0x131deb);
+    const bool shiki=(id>=0x1319ca && id<=0x131ad4) || id==0x131b05;
+    if(!fighter_toon() || !g_settings.enhanced || !(flags&(id>=0x13119d?0x18:8)) ||
+       (!companion && !newCast && !shiki && (id<0x130ba0 || id>0x13154d)) ||
        std::strcmp(g_game.name,"sams64") || netplay_active() || savestate_skip_video()) return false;
     static const bool dump=std::getenv("SS64_DUMP_HD")!=nullptr;
     if(g_video_cfg.headless && !dump) return false;
-    if(!haoh_has_block(id))return false;
+
     const int side=(flags>>8)&1;
     // The first halfword is the fighter ID. Style and costume are separate
     // from identity. Read live colors from this draw's player palette bank.
     const u32 player=0x8003DBD0u+side*0x2D8;
-    if(mem_r16(player)!=0)return false;
+    const unsigned fighter=mem_r16(player);
+    if(!haoh_has_block(id,fighter))return false;
     const u32 pal=side?((m_paletteState3d>>8)&0x3f)*0x80:0;
     auto emit=[&](std::vector<HdTri>& list,const float* m){
         HdTri t{};
-        t.texIndex=0xff;
+        t.texIndex=0xff;t.texPageSmall=side|(newCast?fighter<<8:0); // Draw markers only. The Kazamas share belt packets.
         t.palOffset=id;
         t.colorIndex=pal;
         t.clip_l=g_view_left;t.clip_r=g_view_right;t.clip_t=g_view_top;t.clip_b=g_view_bottom;

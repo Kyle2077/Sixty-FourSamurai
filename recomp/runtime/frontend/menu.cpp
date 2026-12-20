@@ -142,12 +142,17 @@ static int get_graphics(void) { return g_settings.enhanced ? 0 : 1; }
 static void set_graphics(int v) { g_settings.enhanced = v == 0; H->settings_changed(); }
 static int enhanced_on(void) { return g_settings.enhanced; }
 static int ss64_effects_visible() { return !std::strcmp(g_game.rom_folder, "sams64"); }
-ACCESS(hd_characters, hd_characters)
+ACCESS(menu_language, menu_language)
+ACCESS(enhanced_stages, enhanced_stages)
+ACCESS(stage_effects, stage_effects)
+static void choose_fighters(int v) { set_fighter_toon(v); if (H) H->settings_changed(); }
+static int stages_enabled() { return enhanced_on() && g_settings.enhanced_stages; }
+static int water_enabled() { return enhanced_on() && g_settings.enhanced_visual_effects; }
 ACCESS(stage_lighting, stage_lighting)
 ACCESS(stage_air, stage_air)
 ACCESS(hd_stages, hd_stages)
 ACCESS(enhanced_visual_effects, enhanced_visual_effects)
-static int get_sogetsu_water() { return sogetsu_replacement_on(); }
+static int get_sogetsu_water() { return g_settings.sogetsu_water_replacement; }
 static void set_sogetsu_water(int value) {
     if (!g_settings.enhanced_visual_effects) return;
     g_settings.sogetsu_water_replacement = value;
@@ -228,12 +233,13 @@ static const char* const k_mode[] = {"Window", "Borderless full screen", "Exclus
 // window sizes: the list is in fe_window.cpp (widescreen makes each one 16:9 at the same height)
 void video_window_size(int index, int* w, int* h);
 static int count_winsizes(void) { return 6; }
+static bool menu_chinese();
 static const char* name_winsize(int i) {
     static char names[6][48];
     int w = 0, h = 0;
     if (i < 0 || i >= 6) return "?";
     video_window_size(i, &w, &h);
-    snprintf(names[i], sizeof names[i], "%d\xC3\x97%d%s", w, h, h == 896 ? "  (2\xC3\x97 lines)" : h == 1344 ? "  (3\xC3\x97 lines)" : "");
+    snprintf(names[i], sizeof names[i], "%d\xC3\x97%d%s", w, h, h == 896 ? (menu_chinese() ? "  (2×)" : "  (2\xC3\x97 lines)") : h == 1344 ? (menu_chinese() ? "  (3×)" : "  (3\xC3\x97 lines)") : "");
     return names[i];
 }
 static const char* const k_aspect[] = {"Arcade 4:3", "Stretch to fill", "4:3, whole-number scale", "Widescreen"};
@@ -288,6 +294,21 @@ static const char* name_gpu(int i) { return i == 0 ? "Automatic (fastest)" : H->
 #define SLIDERV(lbl, hlp, g, s, lo, hi, st, vis) {IT_SLIDER, lbl, hlp, g, s, nullptr, 0, lo, hi, st, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, vis}
 #define ACTIONV(lbl, hlp, fn, vis) {IT_ACTION, lbl, hlp, nullptr, nullptr, nullptr, 0, 0, 0, 0, fn, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, vis}
 
+static void enter_enhancements();
+static void leave_enhancements();
+static const char* const k_language[] = {"简体中文", "English"};
+static const char* const k_models[] = {"Original", "Toon Shading"};
+static const Item k_enhancements[] = {
+    CHOICE("Character Models", "Original arcade models or Toon Shading for all 11 regular fighters. Offline with Enhanced graphics. Key 7.", fighter_toon, choose_fighters, k_models, enhanced_on),
+    TOGGLE("Enhanced Visual Effects", "Weapon trails, afterimages and translucent combat effects. Afterimages require Enhanced graphics.", get_enhanced_visual_effects, set_enhanced_visual_effects),
+    TOGGLE_EN("Sogetsu Water", "Replace water pillars in Gekko, Lotus Dance and both supers. Requires Enhanced graphics and visual effects.", get_sogetsu_water, set_sogetsu_water, water_enabled),
+    TOGGLE_EN("Enhanced Stages", "Switch all stage enhancements together. Individual preferences are kept. Offline with Enhanced graphics.", get_enhanced_stages, set_enhanced_stages, enhanced_on),
+    TOGGLE_EN("HD Stage Surfaces", "HD floors, walls, grass, bushes and ropes. Ground interactions and new snow and leaves need these surfaces. Key 8.", get_hd_stages, set_hd_stages, stages_enabled),
+    TOGGLE_EN("Lighting and Shadows", "Stage lighting and projected fighter shadows. Key 0.", get_stage_lighting, set_stage_lighting, stages_enabled),
+    TOGGLE_EN("Atmosphere", "Distance haze, low fog and directional light scattering. Key 9.", get_stage_air, set_stage_air, stages_enabled),
+    TOGGLE_EN("Environmental Effects", "Volumetric bridge fog and impacts. With HD surfaces, adds dust, moving leaves, snowfall and snow tracks.", get_stage_effects, set_stage_effects, stages_enabled),
+    ACTION("Back to Display", "Return to display settings. Esc or B also goes back.", leave_enhancements, nullptr),
+};
 static const Item k_display[] = {
     CHOICE("Display mode", "Borderless keeps alt-tab instant. Exclusive takes over the monitor. Alt+Enter / F11 also switch.", get_display_mode, set_display_mode, k_mode, nullptr),
     DCHOICE("Window size", "Size of the window when not in full screen.", get_window_size, set_window_size, count_winsizes, name_winsize, windowed),
@@ -297,18 +318,7 @@ static const Item k_display[] = {
     {IT_CHOICE, "Widescreen display", "Where the health bars and the boxes at the top sit in widescreen fights: where the arcade put them, or out at the edges of the screen.",
      get_hud_edges, set_hud_edges, k_hud, NCH(k_hud), 0, 0, 0, nullptr, 0, widescreen_on, nullptr, nullptr, nullptr, nullptr, nullptr, is_buriki},
     CHOICE("Graphics", "Enhanced redraws the 3D on your graphics card at high resolution. F9 switches while playing.", get_graphics, set_graphics, k_graphics, nullptr),
-    {IT_TOGGLE, "HD remastered characters", "Use HD Haohmaru for Slash and Bust in all colors. Offline only. Requires Enhanced graphics.",
-     get_hd_characters, set_hd_characters, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
-    {IT_TOGGLE, "Lighting and shadows", "Stage light and projected fighter shadows. Offline. Key 0.",
-     get_stage_lighting, set_stage_lighting, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
-    {IT_TOGGLE, "Atmosphere", "Distance haze, height fog and directional scattering. Offline. Key 9.",
-     get_stage_air, set_stage_air, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
-    {IT_TOGGLE, "HD stage surfaces", "HD floors and 3D grass on supported stages. Offline. Key 8.",
-     get_hd_stages, set_hd_stages, nullptr, 0, 0, 1, 1, nullptr, 0, enhanced_on, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
-    {IT_TOGGLE, "Enhanced visual effects", "Weapon trails, afterimages and translucent effects. Afterimages require Enhanced graphics.",
-     get_enhanced_visual_effects, set_enhanced_visual_effects, nullptr, 0, 0, 1, 1, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
-    {IT_TOGGLE, "Sogetsu water replacement", "Replace Sogetsu's water pillars in Gekko, Lotus Dance and both supers. Requires Enhanced graphics and visual effects.",
-     get_sogetsu_water, set_sogetsu_water, nullptr, 0, 0, 1, 1, nullptr, 0, get_enhanced_visual_effects, nullptr, nullptr, nullptr, nullptr, nullptr, ss64_effects_visible},
+    ACTIONV("SS64 Enhancements", "Character models, combat effects and stage enhancements. Press Enter or A to open.", enter_enhancements, ss64_effects_visible),
     CHOICE("Quality", "Auto picks the sharpest setting your PC can hold at full speed and steps down if it ever can't.", get_quality, set_quality, k_quality, enhanced_on),
     CHOICE("Screen filter", "Sharp pixels, smooth scaling, or arcade-monitor scanlines: a dark line under each of the picture's 448 lines. "
            "Scanlines (boosted) brightens the picture to make up for the darker lines.", get_filter, set_filter, k_filter, nullptr),
@@ -507,6 +517,8 @@ template <int... I> static std::vector<Item> mv_rows(std::integer_sequence<int, 
 }
 static std::vector<Section> build_std_sections() {
     static std::vector<Item> game_items, rules_items;
+    if (ss64_effects_visible())
+        game_items.push_back(CHOICE("Menu language", "Change the pause menu language immediately. This does not change the arcade BIOS or the movelist language.", get_menu_language, set_menu_language, k_language, nullptr));
     for (int i = 0; i < fe_setting_count() && i < MAX_GAME_SETTINGS; i++) {
         const char* label; const char* help; int count; const char* const* names; bool game_page;
         fe_setting_info(i, &label, &help, &count, &names, &game_page);
@@ -541,10 +553,9 @@ static std::vector<Section> build_std_sections() {
                                     "screen's menu, after each match and its win screen the loser rejoins by itself, "
                                     "straight to the select screen; the game's win counts carry on. Off: as the arcade.",
                                     get_versus_reselect, set_versus_reselect));
-    if (g_game.interpolate_fight)
+    if (g_game.fights_60fps && !strcmp(g_game.name,"sams64"))
         game_items.push_back(TOGGLE("60 FPS fights (experimental)", "Enhanced graphics only. Adds an intermediate 3D pose "
-                                    "during offline fights. Input and combat timing stay the same. Full poses appear "
-                                    "one refresh later.",
+                                    "during offline fights. Original input and fight timing. Full poses appear one refresh later.",
                                     get_fights_60fps, set_fights_60fps));
     else if (g_game.fights_60fps)
         game_items.push_back(TOGGLE("60 FPS fights (experimental)", "Fights run at 60 updates a second instead of the "
@@ -675,10 +686,16 @@ static std::vector<Section> build_jb_sections() {
 }
 static const std::vector<Section>& jb_sections(void) { static const std::vector<Section> s = build_jb_sections(); return s; }
 
+static bool in_enhancements = false;
 static const Section* sections(void) {
+    if (in_enhancements) {
+        static const Section sub = {"SS64 Enhancements", k_enhancements, NCH(k_enhancements)};
+        return &sub;
+    }
     return fe_jukebox() ? jb_sections().data() : fe_game_buriki() ? k_sections_buriki : std_sections().data();
 }
 static int nsect(void) {
+    if (in_enhancements) return 1;
     return fe_jukebox() ? (int)jb_sections().size() : fe_game_buriki() ? NCH(k_sections_buriki) : (int)std_sections().size();
 }
 #define NSECT 8                 // the most pages any game has (array sizes); nsect() is the running game's count
@@ -716,6 +733,22 @@ static int g_dlg;
 static char g_dlg_title[64], g_dlg_body[640], g_dlg_key[16], g_dlg_label[64], g_notice[96];
 
 void ui_init(const UiHost* host) { H = host; }
+
+static int display_row, display_top;
+static void enter_enhancements() {
+    display_row = g_row[0]; display_top = g_top[0];
+    g_row[0] = enhanced_on() ? 0 : 1;
+    g_top[0] = 0;
+    in_enhancements = true;
+    g_tab_w = g_sel_y = 0;
+}
+static void leave_enhancements() {
+    if (!in_enhancements) return;
+    in_enhancements = false;
+    g_row[0] = display_row; g_top[0] = display_top;
+    g_tab_w = g_sel_y = 0;
+}
+#include "menu_zh.h"
 
 static int item_visible(const Item* it) { return !it->visible || it->visible(); }
 static int item_enabled(const Item* it) {
@@ -757,6 +790,7 @@ void ui_notice(const char* text) { snprintf(g_notice, sizeof g_notice, "%s", tex
 void ui_menu_toggle(int device) {
     g_device = device;
     if (fe_jukebox() && g_open) return;    // the jukebox is the menu: it stays open
+    leave_enhancements();
     g_open = !g_open;
     g_quit_armed = 0;
     g_edit = nullptr;
@@ -772,6 +806,7 @@ int ui_menu_page_index(const char* name) {
     return -1;
 }
 void ui_menu_set_page(int page) {
+    leave_enhancements();
     if (page >= 0 && page < nsect()) { g_sect = page; select_valid(1); }
 }
 static void act_resume(void) { g_open = 0; }
@@ -782,7 +817,7 @@ float ui_backdrop(void) { return ease_out(g_t); }
 
 void ui_toast(const char* msg) {
     for (int i = 3; i > 0; i--) g_toasts[i] = g_toasts[i - 1];
-    snprintf(g_toasts[0].text, sizeof g_toasts[0].text, "%s", msg);
+    snprintf(g_toasts[0].text, sizeof g_toasts[0].text, "%s", tr(msg));
     g_toasts[0].age = 0;
 }
 
@@ -813,15 +848,17 @@ void ui_key(int key, int device) {
     case UI_UP: g_row[g_sect]--; select_valid(-1); break;
     case UI_DOWN: g_row[g_sect]++; select_valid(1); break;
     case UI_LEFT:
-        if (it->move_row && fe_movelist_heading(it->move_row - 1)) fe_movelist_group_set_open(fe_movelist_kind(it->move_row - 1), 0);
+        if (in_enhancements && it->action == leave_enhancements) leave_enhancements();
+        else if (it->move_row && fe_movelist_heading(it->move_row - 1)) fe_movelist_group_set_open(fe_movelist_kind(it->move_row - 1), 0);
         else if (it->type == IT_CHOICE || it->type == IT_SLIDER) change(it, -1);
         break;
     case UI_RIGHT:
-        if (it->move_row && fe_movelist_heading(it->move_row - 1)) fe_movelist_group_set_open(fe_movelist_kind(it->move_row - 1), 1);
+        if (it->action == enter_enhancements) enter_enhancements();
+        else if (it->move_row && fe_movelist_heading(it->move_row - 1)) fe_movelist_group_set_open(fe_movelist_kind(it->move_row - 1), 1);
         else if (it->type != IT_ACTION && it->type != IT_BINDING) change(it, 1);
         break;
-    case UI_PREV_TAB: g_sect = (g_sect + nsect() - 1) % nsect(); select_valid(1); break;
-    case UI_NEXT_TAB: g_sect = (g_sect + 1) % nsect(); select_valid(1); break;
+    case UI_PREV_TAB: leave_enhancements(); g_sect = (g_sect + nsect() - 1) % nsect(); select_valid(1); break;
+    case UI_NEXT_TAB: leave_enhancements(); g_sect = (g_sect + 1) % nsect(); select_valid(1); break;
     case UI_OK:
         if (it->move_row && fe_movelist_heading(it->move_row - 1)) {   // a Moves page group: fold / unfold
             const int k = fe_movelist_kind(it->move_row - 1);
@@ -833,7 +870,9 @@ void ui_key(int key, int device) {
         else if (it->type == IT_TOGGLE || it->type == IT_CHOICE) change(it, 1);
         break;
     case UI_BACK:
-    case UI_CLOSE: if (!fe_jukebox()) g_open = 0; break;   // the jukebox stays open (leave it on its System page)
+        if (in_enhancements) { leave_enhancements(); break; }
+        [[fallthrough]];
+    case UI_CLOSE: leave_enhancements(); if (!fe_jukebox()) g_open = 0; break;   // the jukebox stays open (leave it on its System page)
     }
     // an action may have disabled the row it was on (e.g. "Restart now to apply")
     if (g_open && !item_enabled(&sections()[g_sect].items[g_row[g_sect]])) select_valid(1);
@@ -878,6 +917,7 @@ static int text_wrapped(float x, float y, float w, int max_lines, int font, uint
             line.assign(s, q);
             if (uip_text_w(font, line.c_str()) > w) break;
             if (*p == ' ') brk = p;
+            else if (menu_chinese() && (unsigned char)*p >= 0xE0) brk = q;
             p = end = q;
         }
         if (*end && brk) end = brk;
@@ -1023,6 +1063,7 @@ static float key_glyph(float x, float cy, const char* name, float a) {
 }
 
 static float hint(float x, float cy, const char* glyph_pad, const char* glyph_key, const char* label, float a) {
+    label = tr(label);
     float w = g_device == UI_DEV_PAD ? button_glyph(x, cy, glyph_pad, a, 0) : key_glyph(x, cy, glyph_key, a);
     uip_text(x + w + 10, vcenter(cy - 16, 32, UI_FONT_SMALL), UI_FONT_SMALL, fade(COL_TEXT_DIM, a), label);
     return w + 10 + uip_text_w(UI_FONT_SMALL, label) + 34;
@@ -1061,6 +1102,7 @@ static void draw_menu(float vw, float vh) {
     // header
     {
         const char* p = fe_jukebox() ? "JUKEBOX" : online() ? "PAUSED FOR BOTH PLAYERS" : "PAUSED";
+        p = tr(p);
         float tw = uip_text_w(UI_FONT_SMALL, p) + 28;
         // The game's name; a long one ("SAMURAI SHODOWN 64: WARRIORS RAGE") that would run into the badge
         // gets its subtitle (after ": ") in the smaller heading font.
@@ -1083,24 +1125,34 @@ static void draw_menu(float vw, float vh) {
     // section tabs
     float ty = py + 132, tx = px + 58;
     float tab_x[NSECT], tab_w[NSECT];
-    float lead = g_device == UI_DEV_PAD ? button_glyph(tx, ty + 18, "LB", a, 0) : key_glyph(tx, ty + 18, "Q", a);
-    tx += lead + 26;
-    // 44 between tabs, less when there are many (8 pages: SS64 and WR with Moves and Online), so the last key hint
-    // stays inside the panel
-    float names_w = 0;
-    for (int i = 0; i < nsect(); i++) names_w += uip_text_w(UI_FONT_HEAD, sections()[i].name);
-    const float room = px + W - 58 - 26 - 40 - tx;   // up to the right margin, less the E / RB hint and its space
-    const float tab_gap = nsect() > 1 ? std::max(20.0f, std::min(44.0f, (room - names_w) / (nsect() - 1))) : 44.0f;
-    for (int i = 0; i < nsect(); i++) {
-        tab_w[i] = uip_text_w(UI_FONT_HEAD, sections()[i].name);
-        tab_x[i] = tx;
-        uint32_t c = i == g_sect ? COL_TEXT : COL_TEXT_DIM;
-        uip_text(tx, vcenter(ty, 36, UI_FONT_HEAD), UI_FONT_HEAD, fade(c, a), sections()[i].name);
-        tx += tab_w[i] + tab_gap;
+    if (in_enhancements) {
+        const char* path = tr("DISPLAY");
+        uip_text(tx, vcenter(ty,36,UI_FONT_HEAD), UI_FONT_HEAD, fade(COL_TEXT_DIM,a), path);
+        tx += uip_text_w(UI_FONT_HEAD,path) + 18;
+        uip_text(tx, vcenter(ty,36,UI_FONT_HEAD), UI_FONT_HEAD, fade(COL_TEXT_DIM,a), "›");
+        tx += 32;
+        tab_x[0] = tx; tab_w[0] = uip_text_w(UI_FONT_HEAD,tr("SS64 Enhancements"));
+        uip_text(tx, vcenter(ty,36,UI_FONT_HEAD), UI_FONT_HEAD, fade(COL_GOLD,a),tr("SS64 Enhancements"));
+    } else {
+        float lead = g_device == UI_DEV_PAD ? button_glyph(tx, ty + 18, "LB", a, 0) : key_glyph(tx, ty + 18, "Q", a);
+        tx += lead + 26;
+        // 44 between tabs, less when there are many (8 pages: SS64 and WR with Moves and Online), so the last key hint
+        // stays inside the panel
+        float names_w = 0;
+        for (int i = 0; i < nsect(); i++) names_w += uip_text_w(UI_FONT_HEAD, tr(sections()[i].name));
+        const float room = px + W - 58 - 26 - 40 - tx;   // up to the right margin, less the E / RB hint and its space
+        const float tab_gap = nsect() > 1 ? std::max(20.0f, std::min(44.0f, (room - names_w) / (nsect() - 1))) : 44.0f;
+        for (int i = 0; i < nsect(); i++) {
+            tab_w[i] = uip_text_w(UI_FONT_HEAD, tr(sections()[i].name));
+            tab_x[i] = tx;
+            uint32_t c = i == g_sect ? COL_TEXT : COL_TEXT_DIM;
+            uip_text(tx, vcenter(ty, 36, UI_FONT_HEAD), UI_FONT_HEAD, fade(c, a), tr(sections()[i].name));
+            tx += tab_w[i] + tab_gap;
+        }
+        tx -= tab_gap;                                  // the end of the last tab's name
+        if (g_device == UI_DEV_PAD) button_glyph(tx + 26, ty + 18, "RB", a, 0);
+        else key_glyph(tx + 26, ty + 18, "E", a);
     }
-    tx -= tab_gap;                                  // the end of the last tab's name
-    if (g_device == UI_DEV_PAD) button_glyph(tx + 26, ty + 18, "RB", a, 0);
-    else key_glyph(tx + 26, ty + 18, "E", a);
     if (g_tab_w == 0) { g_tab_x = tab_x[g_sect]; g_tab_w = tab_w[g_sect]; }
     uip_rect(g_tab_x, ty + 42, g_tab_w, 3, 1.5f, fade(COL_GOLD, a), fade(COL_GOLD, a), 0, 0, 0);
     uip_rect(px + 40, py + 190, W - 80, 1, 0, fade(COL_LINE, a), fade(COL_LINE, a), 0, 0, 0);
@@ -1110,7 +1162,7 @@ static void draw_menu(float vw, float vh) {
     int help_need = 2;
     for (int r = 0; r < s->n; r++)
         if (item_visible(&s->items[r]) && s->items[r].help)
-            help_need = std::max(help_need, text_wrapped(0, 0, W - 124, 7, UI_FONT_SMALL, 0, s->items[r].help, false));
+            help_need = std::max(help_need, text_wrapped(0, 0, W - 124, 7, UI_FONT_SMALL, 0, help_text(s->items[r]), false));
     const float help_lh = uip_line_h(UI_FONT_SMALL) * 0.95f;
     // the two-line footer has room for 2 lines and a little; each row given up adds row_h + gap
     const int rows_given = help_need > 2 ? (int)ceilf(((float)(help_need - 2) * help_lh - 8) / (row_h + gap)) : 0;
@@ -1177,10 +1229,11 @@ static void draw_menu(float vw, float vh) {
         a = a_save * (ra > 1 ? 1 : ra);
         int sel = r == g_row[g_sect], en = it->type == IT_INFO || !it->enabled || it->enabled();
         uint32_t lc = !en ? COL_TEXT_OFF : sel ? COL_TEXT : 0xC9CDD6FFu;
-        const char* label = it->label;
+        const char* label = (it->move_row || (fe_jukebox() && it->binding)) ? it->label : tr(it->label);
         bool quit_row = it->action == act_quit;
-        if (quit_row && g_quit_armed) label = "Press again to quit";
+        if (quit_row && g_quit_armed) label = tr("Press again to quit");
         float lx = px + 62;
+        if (in_enhancements && (r==2 || (r>=4 && r<=7))) lx += 32;
         if (it->move_depth && it->move_depth() > 0) {   // a follow-up: indented, hooked to the move above
             const int d = it->move_depth();
             const float hx = lx + (float)(d - 1) * 34 + 10;
@@ -1214,7 +1267,7 @@ static void draw_menu(float vw, float vh) {
         uip_text(lx, vcenter(y, row_h, UI_FONT_BODY), UI_FONT_BODY, fade(quit_row && g_quit_armed ? COL_RED : lc, a), label);
         switch (it->type) {
         case IT_CHOICE: {
-            const char* v = choice_name(it, it->get());
+            const char* v = tr(choice_name(it, it->get()));
             uint32_t vc = !en ? COL_TEXT_OFF : sel ? mix(COL_TEXT, COL_GOLD, g_flash * 0.8f) : COL_TEXT_DIM;
             uint32_t ac = !en ? COL_TEXT_OFF : sel ? COL_GOLD : 0x6A7080FFu;
             float vw2 = uip_text_w(UI_FONT_VALUE, v);
@@ -1229,7 +1282,8 @@ static void draw_menu(float vw, float vh) {
         }
         case IT_TOGGLE: {
             float k = g_knob[g_sect][r], tw = 60, th = 32;
-            uint32_t on = COL_GOLD, off = 0x3B3F4DFFu;
+            if (!en) a *= .50f;
+            uint32_t on = en ? COL_GOLD : 0x73798AFFu, off = 0x3B3F4DFFu;
             uip_rect(rx - tw, cy - th / 2, tw, th, th / 2, fade(mix(off, on, k), a), fade(mix(off, mix(on, 0x000000FFu, 0.15f), k), a), 0, 0, 0);
             float kx = rx - tw + 4 + k * (tw - th);
             uip_rect(kx, cy - th / 2 + 4, th - 8, th - 8, (th - 8) / 2, fade(0xFFFFFFFFu, a), fade(0xE4E5EAFFu, a), 0, 0, 0);
@@ -1264,7 +1318,7 @@ static void draw_menu(float vw, float vh) {
             // a box holding the text; gold with a blinking caret while it is being typed
             const bool editing = g_edit == it;
             const char* v = editing ? g_edit_buf : it->text_get();
-            const char* shown = *v ? v : editing ? "" : "Not set";
+            const char* shown = *v ? v : editing ? "" : tr("Not set");
             float tw = uip_text_w(UI_FONT_VALUE, shown), bw = tw + 40 < 300 ? 300 : tw + 40, bh = 36;
             uip_rect(rx - bw, cy - bh / 2, bw, bh, 9, fade(editing ? 0xE8B64C2Au : 0xFFFFFF10u, a), fade(editing ? 0xE8B64C1Au : 0xFFFFFF0Au, a),
                      1, fade(editing ? COL_GOLD : 0xFFFFFF22u, a), 0);
@@ -1283,7 +1337,7 @@ static void draw_menu(float vw, float vh) {
                 for (int p = 1; p >= 0; p--) {
                     int on = H->controller_name(p) != nullptr;
                     char lbl[32];
-                    snprintf(lbl, sizeof lbl, "P%d  %s", p + 1, on ? "Connected" : "Not connected");
+                    snprintf(lbl, sizeof lbl, "P%d  %s", p + 1, tr(on ? "Connected" : "Not connected"));
                     float bw = uip_text_w(UI_FONT_SMALL, lbl) + 46, bh = 32;
                     bx -= bw;
                     uip_rect(bx, cy - bh / 2, bw, bh, bh / 2, fade(on ? 0x5DBB6324u : 0xFFFFFF0Cu, a),
@@ -1309,7 +1363,7 @@ static void draw_menu(float vw, float vh) {
                 }
                 move_input(irx, cy, it->info(), fade(sel ? COL_TEXT : COL_TEXT_DIM, a), a);
             } else {
-                text_r(rx, vcenter(y, row_h, UI_FONT_VALUE), UI_FONT_VALUE, fade(COL_TEXT_DIM, a), it->info());
+                text_r(rx, vcenter(y, row_h, UI_FONT_VALUE), UI_FONT_VALUE, fade(COL_TEXT_DIM, a), tr(it->info()));
             }
             break;
         }
@@ -1320,7 +1374,7 @@ static void draw_menu(float vw, float vh) {
     float fy = py + Hh - 118 - help_extra;
     uip_rect(px + 40, fy, W - 80, 1, 0, fade(COL_LINE, a), fade(COL_LINE, a), 0, 0, 0);
     text_wrapped(px + 62, fy + 10, W - 124, std::max(2, help_need), UI_FONT_SMALL, fade(COL_TEXT_DIM, a),
-                 g_edit ? "Type the address, then press Enter. Ctrl+V pastes. Esc cancels." : s->items[g_row[g_sect]].help);
+                 g_edit ? tr("Type the address, then press Enter. Ctrl+V pastes. Esc cancels.") : help_text(s->items[g_row[g_sect]]));
 
     // button hints
     float hx = px + 62, hy = py + Hh - 42;
@@ -1396,30 +1450,30 @@ static void draw_capture(float vw, float vh, int action) {
     uip_rect(px - 10, py + 6, W + 20, Hh + 20, 30, 0x00000090u, 0x00000090u, 0, 0, 34);
     uip_rect(px, py, W, Hh, 20, 0x1B1D27FAu, 0x0E0F15FCu, 1.5f, 0xE8B64C60u, 0);
     char title[96];
-    snprintf(title, sizeof title, "%s    Player %d", g_cap_item ? g_cap_item->label : "", action_pl(action) + 1);
+    snprintf(title, sizeof title, tr("%s    Player %d"), g_cap_item ? tr(g_cap_item->label) : "", action_pl(action) + 1);
     uip_text(px + 52, py + 40, UI_FONT_HEAD, COL_TEXT, title);
     uip_rect(px + 54, py + 90, 70, 4, 2, COL_GOLD, COL_GOLD, 0, 0, 0);
     // what it has now
     float y = py + 128;
-    uip_text(px + 54, vcenter(y, 44, UI_FONT_BODY), UI_FONT_BODY, COL_TEXT_DIM, "Keyboard");
+    uip_text(px + 54, vcenter(y, 44, UI_FONT_BODY), UI_FONT_BODY, COL_TEXT_DIM, tr("Keyboard"));
     key_glyph(px + 250, y + 22, H->key_binding_name(action), 1);
     y += 58;
-    uip_text(px + 54, vcenter(y, 44, UI_FONT_BODY), UI_FONT_BODY, COL_TEXT_DIM, "Controller");
+    uip_text(px + 54, vcenter(y, 44, UI_FONT_BODY), UI_FONT_BODY, COL_TEXT_DIM, tr("Controller"));
     float bx = px + 250;
     const int nb = H->pad_binding_count(action);
     for (int i = 0; i < nb; i++) bx += button_glyph(bx, y + 22, H->pad_binding_at(action, i), 1, 0) + 10;
-    if (!nb) uip_text(bx, vcenter(y, 44, UI_FONT_BODY), UI_FONT_BODY, COL_TEXT_OFF, "nothing");
+    if (!nb) uip_text(bx, vcenter(y, 44, UI_FONT_BODY), UI_FONT_BODY, COL_TEXT_OFF, tr("nothing"));
     // how
     y += 70;
     float pulse = 0.5f + 0.5f * sinf(g_time * 5.0f);
     uip_rect(px + 54, y + 10, 10, 10, 5, fade(COL_GOLD, 0.3f + 0.7f * pulse), fade(COL_GOLD, 0.3f + 0.7f * pulse), 0, 0, 0);
-    uip_text(px + 78, y, UI_FONT_SMALL, COL_TEXT, "Press a controller button to add it. Press it again to take it off.");
-    uip_text(px + 78, y + 34, UI_FONT_SMALL, COL_TEXT, "Press a key to make it the keyboard key.");
+    uip_text(px + 78, y, UI_FONT_SMALL, COL_TEXT, tr("Press a controller button to add it. Press it again to take it off."));
+    uip_text(px + 78, y + 34, UI_FONT_SMALL, COL_TEXT, tr("Press a key to make it the keyboard key."));
     float fy = py + Hh - 76;
     uip_rect(px + 40, fy, W - 80, 1, 0, COL_LINE, COL_LINE, 0, 0, 0);
     float kw = key_glyph(px + 54, fy + 40, "Esc", 1);
     uip_text(px + 54 + kw + 12, vcenter(fy + 24, 32, UI_FONT_SMALL), UI_FONT_SMALL, COL_TEXT_DIM,
-             "Done      (or just wait: it closes by itself)");
+             tr("Done      (or just wait: it closes by itself)"));
 }
 
 static void draw_notice(float vw) {
@@ -1493,7 +1547,7 @@ static void draw_title_menu(float vw, float vh) {
         cy += line;
     }
     char hint[96];
-    snprintf(hint, sizeof hint, "Player %d:  Up / Down,  A or Start to choose,  B to go back", side + 1);
+    snprintf(hint, sizeof hint, tr("Player %d:  Up / Down,  A or Start to choose,  B to go back"), side + 1);
     text_c(x + w / 2, y + h - 46, UI_FONT_SMALL, 0xC9CCD6FFu, hint);
 }
 

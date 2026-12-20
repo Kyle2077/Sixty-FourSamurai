@@ -2,48 +2,27 @@
 
 # Sixty-Four Samurai
 
-## SS64 integrated edition
+## SS64 Enhancements 1.0.0
 
-This fork extends the first game. Lighting and stage upgrades are [in progress](docs/SS64-ROADMAP.md).
+[Download the Windows x64 installer](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.0) · [Original setup](https://github.com/RaddSpencer/Sixty-FourSamurai/releases)
 
-- **Visual effects** adds weapon trails, character afterimages, translucent smoke, fire and water, and new water pillars. Display has separate switches for **Enhanced visual effects** and **Sogetsu water replacement**. Both default to on. Disabling the first switch suspends the second and preserves its setting. Use Enhanced graphics for afterimages and water pillars. The + and - keys change trail opacity in five percentage point steps.
-- **Controls** adds four remappable button combinations. The optional offline Rules setting changes the super input for Haohmaru, Genjuro and Ukyo from 4632+AB to 236+BC and updates the move list.
-- **Offline gameplay** extends hitstun on confirmed follow-ups for Haohmaru's AA into B and Slash Genjuro's three-stage attack. The latter retains a matched diagonal when Genjuro crosses sides during the second hit.
-- **60 FPS fights** interpolates 3D poses during offline play in Enhanced graphics mode. It starts on for new SS64 player profiles. Existing settings are respected. Use **Game → 60 FPS fights (experimental)** to toggle it. Combat timing stays the same, and full poses appear one refresh later.
+This unofficial fork enhances the first Samurai Shodown 64. Install the original game first and check that it starts. Close the game, run `64samurai_enhence.msi` and select the folder containing `SamuraiShodown64.exe`. Launch the game from your existing shortcut. The installer includes the enhanced executable and the complete fighter and stage pack. It uses the game data from your existing installation. Tested with upstream 0.1.0 beta 2.
 
-The earlier branches are [visual effects](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/visual-effects), [controls](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/controls), [gameplay](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/gameplay) and [60 FPS fights](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-60fps). The integrated branch also includes the newer rendering work. The master branch tracks upstream.
+请先安装原作者的初代游戏，确认能运行后退出。运行 `64samurai_enhence.msi`，选择直接包含 `SamuraiShodown64.exe` 的可写目录。沿用原来的快捷方式启动。按 Tab 或 Esc，在 **显示 → SS64 增强设置** 调整模型、特效和场景，在 **游戏 → 菜单语言** 切换中英文。
 
-## SS64 lighting and atmosphere (work in progress)
+Keep the `SS64-Original-20261220` backup folder in place. To restore the original files, close the game and uninstall **Sixty-Four Samurai Enhancements** from Windows Settings before moving or removing the original installation. The patch preserves existing settings, controls and saves, and leaves Warriors Rage untouched.
 
-The lighting branch adds directional lighting, fighter projections, distance haze, height fog and forward scattering to offline Enhanced rendering. **Display** saves the independent **Lighting and shadows** and **Atmosphere** options. **0** and **9** switch them during play. Service for the first game moves to **Shift+9**. Keep **F2** for Test.
+### Playing with enhancements
 
-Indoor light is perpendicular to the floor in the clock room, the inn and both floors of the ninja house. The rooftop restores outdoor light. The bamboo backdrop keeps haze outside the room. Both bridges distinguish the playable platform from distant timbers. Other stages use a conservative fallback until reviewed. Flat panoramas have no per-pixel depth, so the renderer approximates their haze from the camera horizon.
+Open the menu with Tab or Esc. **游戏 → 菜单语言 / Menu language** switches from the default Simplified Chinese to English independently of the arcade region. In English, use **Display → SS64 Enhancements**. Use Enhanced graphics offline for the full set of options.
 
-The optional **HD remastered characters** switch reads a locally supplied `haoh.hdm` next to the executable. Missing data falls back to native geometry. No model, ROM, save, soundtrack or executable is distributed here.
+- **Character Models** switches all 11 regular fighters between Original and Toon Shading (7).
+- **Enhanced Visual Effects** controls weapon trails, afterimages and translucent combat effects. Sogetsu's water pillars have a separate switch. Use + and - to adjust trail opacity.
+- **Enhanced Stages** preserves the individual settings for HD surfaces (8), lighting and shadows (0), atmosphere (9) and environmental effects.
+- **Stage details** include remodeled grass, shrubs and bridge ropes, improved floors and interiors, dust on Genjuro's street, displaced maple leaves, snow tracks, gusts and volumetric fog that disperses on impact.
+- **60 FPS fights** interpolates offline poses without changing combat timing. Existing player settings take precedence. The integrated branch also includes remappable button combinations, optional offline super inputs and follow-up fixes.
 
-For local replay checks, launch with `--no-nvram --bios bios_us.bin --light-stage trapdoor` using your own US BIOS. Other entries include `clock`, `inn`, `hanzo`, `fogbridge`, `dusk`, `snow`, `night`, `torii`, `shrine` and `maple`. These shortcuts schedule ordinary inputs only when requested. `SS64_SUN_LOG=1` records the active stage, round, projection and atmospheric profile.
-
-Pending work includes more stage and round checks, occlusion-aware shafts, selective bloom, local lights and environment bounce. Evaluate ambient occlusion after adding more stage geometry.
-
-## SS64 stage surfaces (work in progress)
-
-The [stage upgrades](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-hd-stages) build on [SS64 lighting](https://github.com/Kyle2077/Sixty-FourSamurai/tree/feature/ss64-lighting). **Display → HD stage surfaces** or **8** switches both HD floors and the new vegetation on supported stages. Stage materials follow live palette changes and use the same coordinates on the native and interpolated frames.
-
-- The dusk and daytime suspension bridges share a wood material.
-- Firefly Night uses separate materials for the courtyard and the terrace after knockback.
-- Curved grass blades follow the autumn boundary and grow on selected warm courtyard patches.
-
-### Preparing the optional assets
-
-Use Python 3 with NumPy installed. From the repository root, run the following before building, with the path to your own unpacked game files. Choose an output directory for the materials.
-
-```powershell
-python tools/stage_materials/bake.py --output lab/materials --rom-dir 'D:\your-files\roms\sams64'
-```
-
-The tool creates three files totaling about 160 MiB. After building, put `bridge.wood`, `firefly.ground` and `torii.ground` beside the executable. Omitting `--rom-dir` still builds the three floor materials. Supplying it generates the private `recomp/runtime/grass_roots.h` from your local vertex data. Rebuild after generating or changing that file. A build without the header keeps native vegetation. Missing floor data also falls back to the original surface.
-
-The next stages are the two interiors, the terrace cliffs and pines, autumn leaves and snow interaction. More round transitions and camera angles still need playtesting.
+The installer contains no ROM archives, BIOS or soundtrack. The source checkout includes the placement headers for leaves and grass. For a local build with the full visuals, copy the installed `.d3m`, `.hdm`, `.ground`, `.wood` and `.leaves` files beside your locally built executable.
 
 ### Building this branch on Windows
 
@@ -54,7 +33,11 @@ Use your own ROM archives and the toolchain from the upstream setup package. Set
 ./lab/buildLocal/SamuraiShodown64.exe
 ```
 
-The upstream download described below builds the upstream version. For this branch, use the local build above. [Test notes](tests/README.md) cover the replay and geometry checks.
+[Test notes](tests/README.md) cover replay and geometry checks. The [installer project](tools/enhancements) takes a prepared payload directory and uses the explicit file list in `enhance.wxs`. Run its PowerShell build script with `-Payload`, `-Clang` (MinGW clang++.exe), `-Wix` (wix.dll) and `-WixUI` (WixToolset.UI.wixext.dll). The installer was built with WiX 4.0.6.
+
+## Upstream project and base game installation
+
+The following instructions describe the original project and its downloads.
 
 **Samurai Shodown 64 and Samurai Shodown 64: Warriors Rage, running natively on Windows PCs.**
 
@@ -67,7 +50,7 @@ tools and online play with rollback.
 <p align="center"><img src="docs/images/ss64_fight_wide.jpg" alt="Samurai Shodown 64 in widescreen with enhanced graphics" width="820"></p>
 
 > [!IMPORTANT]
-> **No game is included.** This repository and its downloads hold no game code, graphics, sound or other
+> **Original setup.** The upstream project and its downloads hold no game code, graphics, sound or other
 > data from the games. You need your own copies of the MAME ROM sets. Setup builds the games from those ROMs
 > on your own PC.
 

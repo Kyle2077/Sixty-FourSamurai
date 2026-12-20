@@ -20,9 +20,13 @@ struct Settings {
     int monitor;          // 0 = the monitor the window is on / primary, else 1-based display number
     int aspect;           // ASPECT_*
     int hud_edges;        // widescreen: 1 = the fight display (health bars, boxes) sits at the screen edges, 0 = arcade position
+    int menu_language;    // 0 Simplified Chinese, 1 English. Independent of the BIOS.
+    int enhanced_stages;  // stage master switch, keep individual preferences
+    int stage_effects;    // weather and ground interaction
     int stage_lighting;
     int stage_air;
     int hd_stages;
+    int haoh_d3;          // SS64 offline D3 fighters
     int hd_characters;    // SS64 optional offline HD meshes, independent of effects
     int enhanced_visual_effects;
     int sogetsu_water_replacement;
@@ -57,6 +61,11 @@ struct Settings {
 };
 
 extern Settings g_settings;
+
+inline int fighter_toon() { return g_settings.hd_characters && g_settings.haoh_d3; }
+inline void set_fighter_toon(int enabled) {
+    g_settings.hd_characters = g_settings.haoh_d3 = enabled;
+}
 
 // Keep the water preference when the master switch is off.
 inline bool sogetsu_replacement_on() {

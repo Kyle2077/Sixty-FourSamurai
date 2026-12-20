@@ -60,14 +60,14 @@ static const FontSpec k_font_spec[UI_FONT_COUNT] = {
     {"Bahnschrift SemiBold", "Segoe UI Semibold", FW_SEMIBOLD, 25},   // UI_FONT_HEAD
     {"Bahnschrift Bold", "Segoe UI Black", FW_BOLD, 50},         // UI_FONT_TITLE
 };
-// For characters the fonts above lack (Japanese): the first of these that is installed.
-static const char* const k_cjk_faces[] = {"Yu Gothic UI", "Meiryo UI", "MS UI Gothic"};
+// For Chinese and Japanese characters the fonts above lack: the first of these that is installed.
+static const char* const k_cjk_faces[] = {"Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "SimHei", "Yu Gothic UI", "Meiryo UI", "MS UI Gothic"};
 // For Devanagari: the first of these that is installed (Nirmala UI comes with Windows 8 and later).
 static const char* const k_indic_faces[] = {"Nirmala UI", "Mangal", "Aparajita"};
 static bool is_indic(int cp) { return (cp >= 0x0900 && cp <= 0x097F) || (cp >= 0xA8E0 && cp <= 0xA8FF) || cp == 0x200C || cp == 0x200D; }
 
 // The atlas and the GDI objects that draw into it, kept so characters can be added later.
-static const int AW = 2048, AH = 2048;
+static const int AW = 4096, AH = 2048;
 static std::vector<uint8_t> g_atlas_pix;
 static bool g_atlas_dirty;
 static int g_pen_x, g_pen_y, g_row_h;
@@ -113,7 +113,7 @@ static bool raster(int fi, int cp, Glyph* g) {
     SelectObject(g_dc, use);
     WORD idx = 0;
     if (g_hcjk[fi] && GetGlyphIndicesW(g_dc, &wc, 1, &idx, GGI_MARK_NONEXISTING_GLYPHS) != GDI_ERROR && idx == 0xFFFF)
-        use = g_hcjk[fi];                     // not in the menu font: the Japanese one
+        use = g_hcjk[fi];                     // not in the menu font: the CJK one
     if (g_hcjk[fi] && cp >= 0x2190 && cp <= 0x21FF)
         use = g_hcjk[fi];                     // arrows: all from one font, so ↓ and ↘ match (the Moves page)
     SelectObject(g_dc, use);

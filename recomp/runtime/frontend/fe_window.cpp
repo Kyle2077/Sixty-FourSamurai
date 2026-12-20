@@ -54,6 +54,8 @@ std::string fe_path(const char* name) {
     return dir + name;
 }
 
+void fe_shader_ready(void) { ++g_activity; }
+
 uint64_t fe_activity(void) {
     // while the menu is open or the window is being moved, the game is meant to stand still
     if (g_in_sizemove || ui_menu_wants_pause()) return GetTickCount64();
@@ -77,8 +79,6 @@ void fe_init(const FeOptions& opt) {
     // (BURIKI_TEST_SAVE=1: a test run with simulated key presses that should write its settings files)
     g_no_save = (opt.no_save || opt.menu_test) && !getenv("BURIKI_TEST_SAVE");
     settings_defaults(&g_settings);
-    // Integrated edition: enable SS64 interpolation for new player profiles. Saved choices take precedence.
-    if (g_game.interpolate_fight && !opt.headless) g_settings.fights_60fps = 1;
     settings_load(&g_settings, fe_path("settings.ini").c_str());
     fe_controls_load();
 }

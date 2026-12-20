@@ -39,7 +39,9 @@ float4 courtyard(VO i) {
         float3 H=normalize(L+V);
         float spec=pow(saturate(dot(N,H)),19);
         float grazing=pow(1-saturate(dot(N,V)),4);
-        float3 lightColor=roundIndex>=1?float3(.48,.69,1.):float3(1.,.78,.56);
+        // Only Firefly changes from sunset to moonlight.
+        float3 lightColor=scene==3 ? (roundIndex>=1?float3(.48,.69,1.):float3(1.,.78,.56))
+                                   : float3(1.,.97,.92);
         result+=lightColor*saturate(rock.g*2.)*smoothness*(.14*spec+.064*grazing);
     }
     result*=1+clamp(delta,-.69,.43)*(scene>0?.66:.37);

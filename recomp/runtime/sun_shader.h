@@ -1,6 +1,6 @@
 R"SUN(
 float3 lightSurface(float3 albedo,float3 normal,float material,float z,float oldLight){
-    bool snow=scene==15, dusk=scene==10, night=scene==3, autumn=scene==2;
+    bool snow=scene==15, dusk=scene==10, night=scene==3, autumn=scene==2 && boardAxis.w!=3;
     bool fighter=material<1.5;
     bool green=dusk && roundIndex>=1, moon=night && roundIndex>=1;
     float3 key=snow?float3(1.08,1.12,1.14): dusk?float3(1.37,1.01,.65): night?float3(1.21,.96,.72):autumn?float3(1.21,1.03,.80):float3(1.13,1.065,.98);

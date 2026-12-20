@@ -1,6 +1,91 @@
 // High-resolution 3D: the triangles the 3D hardware drew this frame, recorded by video3d.cpp
 // in full precision so hd3d.cpp can redraw them on the GPU at any resolution.
 #pragma once
+namespace grove {
+struct Cell {float m[16];};
+struct Frame {
+    Cell cell[44]; // 36 forest floor patches, 8 hedge sections
+    float p[4],depth[4],center[4]; // depth[3] identifies the spring village
+};
+inline Frame current{},half{},picture{};
+// The spring village uses the same layout rotated 90 degrees. Match ROM
+// blocks, not just the stage number (winter also renders under stage 2).
+constexpr unsigned springBase=0xdf421,autumnBase=0xe9fa8;
+inline bool springBlock(unsigned id){
+    return id>=springBase-40*7 && id<=springBase+151*7 && (id-(springBase-40*7))%7==0;
+}
+inline bool springFloor(unsigned id,float& x,float& z){
+    int n=(int(id)-int(springBase))/7;
+    if(n<0)n+=40;
+    if(n>=84 && n<92)n-=20;
+    if(n>=64 && n<68)n=35-(n-64);
+    if(n>=68 && n<72)n=n==68?44:40+(71-n);
+    if(n>=56 && n<60)n-=20;
+    if(n>=76 && n<80)n-=40;
+    if(n<32){
+        x=-1200+800*(n/8)-(n==24?120:0);z=-1400+400*(n%8);
+    }else if(n<36){
+        x=-1800;z=-1200+800*(n-32);
+    }else if(n<40){
+        x=-1200+800*(n-36);z=1800;
+    }else if(n<=50){
+        // Outer bank, including two narrow corners and alternate LODs.
+        static constexpr int bank[][2]={{-2200,-1200},{-2200,-400},{-2200,400},
+            {-2800,400},{-2200,1200},{-2670,1260},{-2000,1800},{-2000,1800},
+            {-1810,2340},{-1160,2200},{-1160,2553}};
+        x=bank[n-40][0];z=bank[n-40][1];
+    }else return false;
+    return true;
+}
+// The winter mesh uses snowbank::picture for its floor, leaving the
+// first 36 grove cells free for scenery. Keep the constant buffer layout.
+inline int hedgeCell(int section){return section<8 ? 36+section : section-8;}
+inline int hedge(unsigned id){
+    // Near and distant versions of the boundary, then the outer row.
+    if(id<0xea2e2 || id>0xea3c9 || (id-0xea2e2)%7)return -1;
+    int n=int((id-0xea2e2)/7);
+    if(n<4)return n;
+    if(n>=15 && n<19)return n-15;
+    return n>=30?n-26:-1;
+}
+inline int slot(unsigned id){
+    constexpr unsigned first=0xe9fa8-40*7;
+    if(id<first || id>0xea225 || (id-first)%7)return -1;
+    int n=int((id-first)/7)-40;
+    if(n<0)n+=40;
+    if(n<36)return n;
+    // The east-side hedge has two LODs, and a second pair once broken.
+    if(n>=64 && n<=67)return 35-(n-64);
+    if(n>=84 && n<=87)return 35-(n-84);
+    if(n>=40 && n<=43)return 36+(n-40);
+    if(n>=68 && n<=71)return 39-(n-68);
+    if(n>=88 && n<=91)return 39-(n-88);
+    return -1;
+}
+}
+#include "maple_state.h"
+#include "snow_state.h"
+namespace snowbank {
+// Use one visible winter cell as the camera origin for each presentation.
+// The near and far LODs share the same centers.
+inline grove::Frame current{},half{},picture{};
+inline bool cell(unsigned id,float& x,float& z){
+    constexpr unsigned base=0xf4b34;
+    if(id<base-40*7 || id>=base+36*7 || (id-base+40*7)%7)return false;
+    int n=(int(id)-int(base))/7;
+    if(n<0)n+=40;
+    if(n>=36)return false;
+    x=n<32?1400-400*(n%8):-1800;
+    z=n<32?-1200+800*(n/8)-(n==24?120:0):-1200+800*(n-32);
+    return true;
+}
+}
+namespace dust_frame {
+struct Particle {float pos[4],shape[4],params[4],tint[4];};
+constexpr unsigned maxDots=576;
+inline Particle list[maxDots]{};
+inline unsigned n=0;
+}
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,9 +100,25 @@ struct HdVert {
     float light;    // lighting value 0..255 (selects one of 16 brightness palettes: light / 16)
 };
 
+// These material charts use native UVs on both original and SS60 frames.
+// The IDs are shared with room_shader.h, independent of the arena number.
+namespace rooms {
+enum : uint8_t { Inn=11, House, Cellar, Clock, Chimes, InnWall, HouseWall,
+    Ship, Rug, Gallery, Harbour, Grotto, Vault, Gold, Seal, Ivory };
+inline bool tagged(unsigned id){return id>=Inn && id<=Ivory;}
+inline bool wall(unsigned id){return id==InnWall || id==HouseWall;}
+inline bool terrain(unsigned id){return id>=Harbour && id<=Ivory;}
+inline bool additional(unsigned id){
+    return id==1 || id==8 || id==9 || id==13 || id==33 || id==26 || id==27;
+}
+inline unsigned floorFor(unsigned id){
+    return id==11 ? Inn : id==28 ? House : id==13 ? Cellar : id==16 ? Clock : id==6 ? Chimes : 0;
+}
+}
+
 struct HdTri {
     HdVert v[3];
-    uint8_t surface;  // 0 exempt, 1 fighters, 2 environment, 3 native shadow, 4 deck, 5 yard, 6 stone, 7 grass, 8 card, 9 platform edge, 10 distant bridge
+    uint8_t surface;  // 0 exempt, 1 fighters, 2 environment, 3 native shadow, 4 deck, 5 yard, 6 stone, 7 grass, 8 card, 9 platform edge, 10 distant bridge, 11-26 rooms/terrain, 27 outdoor inn, 28 forest floor, 30 native hedge, 35 winter floor, 40-59 bridge railing cells
     uint8_t flat;          // 1 = flat shaded (no texture, no light): colour = palOffset + colorIndex
     uint8_t tex4bpp, texIndex, blend, arc_phase; // 0 = ordinary polygon
     uint8_t echo, echo_alpha, effect_alpha, gekko_side;
@@ -30,9 +131,12 @@ struct HdTri {
 // Copy the triangles drawn since the 3D buffer was last cleared (= this frame's 3D picture)
 // for display. Called when a frame is finished, before the vblank clear.
 void video3d_hd_snapshot(void);
+// Query the same 3D presentation decision while drawing the HD back layers.
+bool video3d_hd_midpoint(void);
 // Triangles drawn since the last 3D clear (diagnostics).
 void video3d_live_tri_count(size_t* n);
 // The last snapshot, in draw order. Stays valid while the game is paused.
+namespace hemp { inline grove::Frame current{},half{},picture{}; }
 const HdTri* video3d_hd_tris(size_t* count);
 // How many times wider than the arcade's 4:3 picture the last frame's 3D view was (1 = not widescreen).
 // The games' culling hooks use it to let the game send the models in the widescreen margins.

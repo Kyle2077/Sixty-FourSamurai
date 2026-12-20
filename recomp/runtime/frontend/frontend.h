@@ -41,6 +41,7 @@ void fe_controls_load(void);
 
 // Watchdog support: changes while the front end is busy (menu open, window being dragged...).
 uint64_t fe_activity(void);
+void fe_shader_ready(void);
 // While the game is made to wait on purpose (online play, for the other player): keeps the window
 // answering and tells the watchdog the wait is meant.
 void fe_wait_pump(void);

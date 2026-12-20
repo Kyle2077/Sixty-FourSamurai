@@ -462,10 +462,11 @@ static void keyboard(void) {
             for (int i = 0; i < HOT_COUNT && !hot; i++)
                 if (bind_hotkey(i) && vk == bind_hotkey(i)) { fe_hotkey(i, repeat); hot = true; }
             if (hot) continue;
-            if (vk=='9' && GetKeyState(VK_SHIFT)>=0 && !ui_menu_visible() && !fe_jukebox() &&
+            if (vk=='9' && GetKeyState(VK_SHIFT)>=0 && !bind_uses_game_key(vk) && !ui_menu_visible() && !fe_jukebox() &&
                 !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
                 if(!repeat){
                     if(!g_settings.enhanced)ui_toast("Enable Enhanced graphics with F9 first");
+                    else if (!g_settings.enhanced_stages) ui_toast("Enable Enhanced Stages first");
                     else {
                         g_settings.stage_air=!g_settings.stage_air;
                         apply(1);
@@ -475,10 +476,24 @@ static void keyboard(void) {
                 }
                 continue;
             }
+            if (vk=='7' && !ui_menu_visible() && !fe_jukebox() && !bind_uses_game_key(vk) &&
+                !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
+                if (!repeat) {
+                    if (!g_settings.enhanced) ui_toast("Enable Enhanced graphics with F9 first");
+                    else {
+                        set_fighter_toon(!fighter_toon());
+                        apply(1);
+                        ui_toast(fighter_toon()?"Fighters / Toon Shading":"Fighters / Original");
+                        fe_log("Fighters Toon Shading %s",fighter_toon()?"ON":"OFF");
+                    }
+                }
+                continue;
+            }
             if (vk=='8' && !ui_menu_visible() && !fe_jukebox() && !bind_uses_game_key(vk) &&
                 !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
                 if (!repeat) {
                     if(!g_settings.enhanced)ui_toast("Enable Enhanced graphics with F9 first");
+                    else if (!g_settings.enhanced_stages) ui_toast("Enable Enhanced Stages first");
                     else {
                         g_settings.hd_stages=!g_settings.hd_stages;
                         apply(1);
@@ -492,6 +507,7 @@ static void keyboard(void) {
                 !netplay_active() && !std::strcmp(g_game.rom_folder,"sams64")) {
                 if (!repeat) {
                     if (!g_settings.enhanced) ui_toast("Enable Enhanced graphics with F9 first");
+                    else if (!g_settings.enhanced_stages) ui_toast("Enable Enhanced Stages first");
                     else {
                         g_settings.stage_lighting=!g_settings.stage_lighting;
                         apply(1);

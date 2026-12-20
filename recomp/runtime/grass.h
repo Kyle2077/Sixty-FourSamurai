@@ -26,12 +26,14 @@ struct Garden {
     std::vector<HdTri>& buffer;
     const float* mv;
     unsigned seed;
-    bool maple;
+    bool maple,spring,frost;
     float rand01(){
         seed=seed*1664525u+1013904223u;
         return float(seed>>8)/16777216.f;
     }
     ClipVert point(float x,float y,float z,float tip,float tint){
+        if(frost){x=-x;z=-z;}
+        else if(spring){float old=x;x=-z;z=old;}
         float p[]={x/32768,y/32768,z/32768,1},e[4],c[4];
         vecmatmul4(e,mv,p);vecmatmul4(c,m_projectionMatrix,e);
         return {c[0],c[1],c[2],c[3],{tip,tint,0,0,1,0}};
@@ -40,7 +42,7 @@ struct Garden {
         ClipVert f[]={a,b,c}; HdVert h[10];
         const int n=project_hd(h,f,3,g_view_offx,g_view_offy);
         if(n<3)return;
-        HdTri t{}; t.surface=7; t.palOffset=maple?0x470:0x450;
+        HdTri t{}; t.surface=7; t.palOffset=frost?0x47f:maple?0x470:0x450; // 0x47f selects the frosted blade ramp
         t.clip_l=g_view_left;t.clip_r=g_view_right;t.clip_t=g_view_top;t.clip_b=g_view_bottom;
         for(int i=2;i<n;++i){
             t.v[0]=h[0];t.v[1]=h[i-1];t.v[2]=h[i];
@@ -87,14 +89,14 @@ struct Garden {
         }
     }
 };
-static void plant(int court,int line,const float* mv,const ss60::View& half){
+static void plant(int court,int line,const float* mv,const ss60::View& half,bool spring,bool frost){
     unsigned seed=671u+unsigned(31*court+line)*21991u;
-    Garden{g_hd_tris,mv,seed,line>=0}.grow(court,line);
-    if(half.draw)Garden{ss60::tris,half.mv,seed,line>=0}.grow(court,line);
+    Garden{g_hd_tris,mv,seed,line>=0,spring,frost}.grow(court,line);
+    if(half.draw)Garden{ss60::tris,half.mv,seed,line>=0,spring,frost}.grow(court,line);
 }
 #else
 // No placement data generated yet. Keep native grass cards and the HD floor.
 static int strip(u32){return -1;}
-static void plant(int,int,const float*,const ss60::View&){}
+static void plant(int,int,const float*,const ss60::View&,bool,bool){}
 #endif
 } // namespace sedge

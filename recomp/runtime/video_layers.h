@@ -5,6 +5,15 @@
 constexpr int HD_WIDE_MARGIN = 200;                       // extra 2D columns each side (enough for 21:9)
 constexpr int HD_LAYER_MAX_W = 512 + 2 * HD_WIDE_MARGIN;
 
+// Original 2D maple poses, retained for repeated presentation of the same picture.
+namespace breeze {
+struct Leaf { float x,y,size; unsigned pose,seed,z; };
+inline Leaf leaves[10];
+inline unsigned count=0;
+inline Leaf front[16];
+inline unsigned frontCount=0, ticks=0, round=0;
+}
+
 struct HdLayers {
     int width, margin;        // the layers are `width` x 448; the arcade's 512 columns start at `margin`
                               // (512 and 0 normally; HD_LAYER_MAX_W and HD_WIDE_MARGIN for widescreen)
