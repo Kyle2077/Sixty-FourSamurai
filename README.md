@@ -1,376 +1,79 @@
-<p align="center"><img src="docs/images/logo.png" alt="Sixty-Four Samurai" width="420"></p>
+# Sixty-Four Samurai · SS64 Enhancements
 
-# Sixty-Four Samurai
+**English** · [简体中文](README.zh-CN.md)　|　[Download v1.0.0 for Windows x64](https://github.com/Kyle2077/Sixty-FourSamurai/releases/download/ss64-enhancements-v1.0.0/64samurai_enhence.msi) · [Release notes](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.0)
 
-## SS64 Enhancements 1.0.0
+An unofficial upgrade for the **first Samurai Shodown 64**. Switch all 11 regular fighters to toon shading, follow a sword swing through its afterimages, and see footsteps press into snow. Requires a working [Sixty-Four Samurai installation](https://github.com/RaddSpencer/Sixty-FourSamurai/releases).
 
-[Download the Windows x64 installer](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.0) · [Original setup](https://github.com/RaddSpencer/Sixty-FourSamurai/releases)
+<p align="center">
+  <a href="docs/images/enhancements/winter.png"><img src="docs/images/enhancements/winter.png" width="740" alt="Haohmaru faces Nakoruru on blue ice as snow blows across the village and Mamahaha circles overhead"></a><br>
+  <em>Haohmaru vs. Nakoruru · Winter village</em>
+</p>
 
-This unofficial fork enhances the first Samurai Shodown 64. Install the original game first and check that it starts. Close the game, run `64samurai_enhence.msi` and select the folder containing `SamuraiShodown64.exe`. Launch the game from your existing shortcut. The installer includes the enhanced executable and the complete fighter and stage pack. It uses the game data from your existing installation. Tested with upstream 0.1.0 beta 2.
+## Install and play
 
-请先安装原作者的初代游戏，确认能运行后退出。运行 `64samurai_enhence.msi`，选择直接包含 `SamuraiShodown64.exe` 的可写目录。沿用原来的快捷方式启动。按 Tab 或 Esc，在 **显示 → SS64 增强设置** 调整模型、特效和场景，在 **游戏 → 菜单语言** 切换中英文。
+1. Install the [original game](https://github.com/RaddSpencer/Sixty-FourSamurai/releases) and launch the first title once. Close it before installing the patch. Tested with **0.1.0 beta 2**.
+2. Run [**64samurai_enhence.msi**](https://github.com/Kyle2077/Sixty-FourSamurai/releases/download/ss64-enhancements-v1.0.0/64samurai_enhence.msi) (382 MiB, unsigned). Choose the writable folder that directly contains `SamuraiShodown64.exe`. The installer backs up the original files and adds the complete model and stage pack.
+3. Start the game from your usual shortcut. Press **Tab** or **Esc**. The menu starts in Simplified Chinese. Choose **游戏 → 菜单语言 / Menu language → English**.
+4. For all effects, play offline with **Display → Graphics → Enhanced**. Open **Display → SS64 Enhancements** to customize the visuals.
 
-Keep the `SS64-Original-20261220` backup folder in place. To restore the original files, close the game and uninstall **Sixty-Four Samurai Enhancements** from Windows Settings before moving or removing the original installation. The patch preserves existing settings, controls and saves, and leaves Warriors Rage untouched.
+The patch keeps your controls, saves and existing preferences. It leaves *Warriors Rage* untouched. It uses your installed game data and includes no ROM archives, BIOS or soundtrack.
 
-### Playing with enhancements
+## The same frame, two looks
 
-Open the menu with Tab or Esc. **游戏 → 菜单语言 / Menu language** switches from the default Simplified Chinese to English independently of the arcade region. In English, use **Display → SS64 Enhancements**. Use Enhanced graphics offline for the full set of options.
+Haohmaru and Genjuro at the same instant in the autumn village. Both captures use the same high-resolution renderer. Look at the fighters’ outlines, the grass along the boundary and the individual leaves underfoot.
 
-- **Character Models** switches all 11 regular fighters between Original and Toon Shading (7).
-- **Enhanced Visual Effects** controls weapon trails, afterimages and translucent combat effects. Sogetsu's water pillars have a separate switch. Use + and - to adjust trail opacity.
-- **Enhanced Stages** preserves the individual settings for HD surfaces (8), lighting and shadows (0), atmosphere (9) and environmental effects.
-- **Stage details** include remodeled grass, shrubs and bridge ropes, improved floors and interiors, dust on Genjuro's street, displaced maple leaves, snow tracks, gusts and volumetric fog that disperses on impact.
-- **60 FPS fights** interpolates offline poses without changing combat timing. Existing player settings take precedence. The integrated branch also includes remappable button combinations, optional offline super inputs and follow-up fixes.
+| Original models · Stage enhancements off | Toon Shading · Stage enhancements on |
+| :---: | :---: |
+| ![Original models facing each other on the flat autumn clearing](docs/images/enhancements/maple-off.png) | ![The same pose with outlined fighters, shadows, grass and red maple leaves](docs/images/enhancements/maple-on.png) |
 
-The installer contains no ROM archives, BIOS or soundtrack. The source checkout includes the placement headers for leaves and grass. For a local build with the full visuals, copy the installed `.d3m`, `.hdm`, `.ground`, `.wood` and `.leaves` files beside your locally built executable.
+## Combat and stages
 
-### Building this branch on Windows
+| Ukyo · Afterimages | Sogetsu · Water pillar |
+| :---: | :---: |
+| ![Ukyo leaves a chain of translucent poses behind a blue sword arc](docs/images/enhancements/ukyo.png) | ![Sogetsu summons a column of water and spray on the village street](docs/images/enhancements/sogetsu.png) |
+| **Foggy Bridge · Volumetric fog** | **Genjuro’s street · Dust** |
+| ![Low fog drifts around Haohmaru and Sogetsu on a wooden suspension bridge](docs/images/enhancements/fog-bridge.png) | ![Haohmaru and Genjuro kick up dust as they rush forward](docs/images/enhancements/dust.png) |
 
-Use your own ROM archives and the toolchain from the upstream setup package. Set `SS64_TOOLS` to the extracted `files` directory containing Python, clang and N64Recomp. Run the following in PowerShell from the repository root, using the paths to your archives.
+Try a throw on the bridge. The impact opens a gap in the fog while the rest keeps drifting. In the autumn village, a dash scatters leaves that settle in new places. In winter, walking and sidestepping leave tracks in snow while exposed ice stays clear.
+
+## Settings and shortcuts
+
+![The English SS64 Enhancements menu with Toon Shading selected](docs/images/enhancements/menu-en.png)
+
+| Key | In a fight |
+| --- | --- |
+| `7` | Switch between **Original** and **Toon Shading** |
+| `8` | Toggle HD surfaces and vegetation |
+| `9` | Toggle atmospheric haze and light scattering |
+| `0` | Toggle lighting and shadows |
+| `+` / `−` | Adjust weapon trail opacity |
+
+**Missing footprints or moving leaves?** Enable **Enhanced Stages**, **HD Stage Surfaces** and **Environmental Effects** together. The stage master switch remembers your individual choices. Sogetsu’s water pillar also needs **Enhanced Visual Effects** and **Sogetsu Water**.
+
+**Offline play** includes optional **Game → 60 FPS fights (experimental)**. It interpolates 3D poses and leaves combat timing unchanged, with about one refresh of display delay. You can also remap button combinations or enable `236+BC` supers for Haohmaru, Genjuro and Ukyo under **Rules**.
+
+## Restore the base game
+
+Keep the `SS64-Original-20261220` folder inside the game directory. Close the game, then uninstall **Sixty-Four Samurai Enhancements** in **Windows Settings → Apps → Installed apps**. Do this before moving or uninstalling the original game.
+
+<details>
+<summary><strong>Build the integrated branch on Windows</strong></summary>
+
+Use your own ROM archives and set `SS64_TOOLS` to the original setup package’s extracted `files` directory. From the repository root, run these PowerShell commands.
 
 ```powershell
 ./build.ps1 -Rom ./sams64.zip -Bios ./hng64.zip
 ./lab/buildLocal/SamuraiShodown64.exe
 ```
 
-[Test notes](tests/README.md) cover replay and geometry checks. The [installer project](tools/enhancements) takes a prepared payload directory and uses the explicit file list in `enhance.wxs`. Run its PowerShell build script with `-Payload`, `-Clang` (MinGW clang++.exe), `-Wix` (wix.dll) and `-WixUI` (WixToolset.UI.wixext.dll). The installer was built with WiX 4.0.6.
+For full visuals, copy the installed `.d3m`, `.hdm`, `.ground`, `.wood` and `.leaves` files beside the locally built executable. Grass and maple placement headers are included in the source tree.
 
-## Upstream project and base game installation
+See the [regression tests](tests/README.md) and [installer project](tools/enhancements). The packaging script uses WiX 4.0.6 and accepts `-Payload`, `-Clang` (MinGW clang++.exe), `-Wix` (wix.dll) and `-WixUI` (WixToolset.UI.wixext.dll).
 
-The following instructions describe the original project and its downloads.
+</details>
 
-**Samurai Shodown 64 and Samurai Shodown 64: Warriors Rage, running natively on Windows PCs.**
+## Project and credits
 
-Sixty-Four Samurai is an unofficial PC version of SNK's two Hyper Neo Geo 64 Samurai Shodown games. It is
-not an emulator. The arcade games' own program code is recompiled into a native Windows program, and that
-program runs with a new runtime that does the arcade board's work: graphics, sound, controls and the I/O
-board. On top of that it adds widescreen, sharper graphics, controller support, arranged music, practice
-tools and online play with rollback.
+Built on [RaddSpencer’s Sixty-Four Samurai](https://github.com/RaddSpencer/Sixty-FourSamurai). The [original game guide](docs/BASE-GAME.md) covers installation, controls, training and online play. See [upstream credits](docs/BASE-GAME.md#credits-and-licences), the [project license](LICENSE.md) and [third-party licenses](licenses).
 
-<p align="center"><img src="docs/images/ss64_fight_wide.jpg" alt="Samurai Shodown 64 in widescreen with enhanced graphics" width="820"></p>
-
-> [!IMPORTANT]
-> **Original setup.** The upstream project and its downloads hold no game code, graphics, sound or other
-> data from the games. You need your own copies of the MAME ROM sets. Setup builds the games from those ROMs
-> on your own PC.
-
-**Status: beta (0.1.0 beta 2).** Both games can be played from start to finish. Please report anything that
-looks or plays differently from the arcade (see [Reporting a problem](#reporting-a-problem)).
-
-## Contents
-
-- [Features](#features)
-- [What you need](#what-you-need)
-- [Installing](#installing)
-- [Playing](#playing)
-- [The menu](#the-menu)
-- [Graphics and display](#graphics-and-display)
-- [Sound and music](#sound-and-music)
-- [Controls](#controls)
-- [Practice and training](#practice-and-training)
-- [Playing online](#playing-online)
-- [Your files](#your-files)
-- [Troubleshooting](#troubleshooting)
-- [Known gaps](#known-gaps)
-- [For developers](#for-developers)
-- [Credits and licences](#credits-and-licences)
-
-## Features
-
-| | |
-| --- | --- |
-| **Both games** | Samurai Shodown 64 (1997) and Samurai Shodown 64: Warriors Rage (1998). Each is its own program with its own shortcut. |
-| **Native, not emulated** | The arcade code runs as a native 64-bit Windows program at the arcade's speed (60 Hz board, 30 game updates a second). |
-| **Widescreen** | Fights fill a 16:9 screen, up to 21:9, showing more of the stage at the sides. Title and select screens stay 4:3. |
-| **Enhanced graphics** | The 3D drawn at your screen's resolution with Direct3D 11, smooth sprites and backgrounds, screen filters. F9 switches to the original arcade picture and back. |
-| **Controllers** | Xbox controllers and other pads (PlayStation, Switch, arcade sticks through DirectInput), one per player, plus keyboard. Every control can be remapped. |
-| **Arranged music** | Play your own music files in place of the board's songs, or arranged versions, with optional character themes in Arcade Mode. A jukebox plays every song, effect and voice. |
-| **Modes** | A title-screen menu: Arcade, Versus (two players, straight to character select) and Training. No coins needed. |
-| **Practice tools** | Freeze the timer, infinite or recovering health and rage gauge, frame data, hit spheres, a move list, and the developers' own debug menu and animation viewer. |
-| **Online play** | Two players over the internet or a home network, with rollback netcode so the game stays smooth. |
-| **Quality of life** | The arcade's operator settings (difficulty, blood, timer) in the pause menu, skip the board's start-up tests, screenshots, pause and frame advance. |
-
-<p align="center">
-<img src="docs/images/wr_select.jpg" alt="Warriors Rage character select" width="400"> <img src="docs/images/wr_fight.jpg" alt="A Warriors Rage fight" width="400">
-</p>
-
-## What you need
-
-- **Windows 10 or 11, 64-bit**, and a graphics card with Direct3D 11 (any from the last ten years or so).
-- **About 2 GB of free space** while Setup builds the games, about 600 MB once installed.
-- **The ROM sets**, as MAME names them:
-
-  | File | Game |
-  | --- | --- |
-  | `sams64.zip` | Samurai Shodown 64 |
-  | `sams64_2.zip` | Samurai Shodown 64: Warriors Rage |
-  | `hng64.zip` | The Hyper Neo Geo 64 system ROMs (BIOS). Both games need it. |
-
-  One game's zip is enough to install that game. Keep the zips in one folder and Setup installs both games.
-  Setup checks every file against the known good dumps (size and CRC) and says which are missing or
-  different.
-- **Optional:** an Xbox controller or another USB / Bluetooth game controller. The keyboard always works.
-
-## Installing
-
-1. Download the latest `SixtyFourSamurai-…-Setup.zip` from the
-   [Releases](https://github.com/RaddSpencer/Sixty-FourSamurai/releases) page and unzip **all** of it.
-   Setup needs the `files` folder next to it.
-2. Run **Setup.exe**. Choose your `sams64.zip` or `sams64_2.zip`. If `hng64.zip` is in the same folder, Setup
-   fills it in; otherwise choose it too. Pick a folder to install to (by default your user's Programs folder).
-3. Press **Install**. Setup unpacks your ROMs, recompiles each game and builds it with the compiler it
-   carries. This takes a few minutes per game. It then starts each game once, unseen, to check it runs.
-4. Start the games from the **Samurai Shodown 64** and **Samurai Shodown 64 Warriors Rage** shortcuts on the
-   Start menu (and the desktop, if you ticked that).
-
-Setup needs no administrator rights and does not connect to the internet. It writes only to the folder you
-choose, your shortcuts and the Apps list entry used for uninstalling.
-
-**Windows SmartScreen** may say "Windows protected your PC" because Setup is not code-signed. Choose
-**More info**, then **Run anyway**. Every file in the download is listed in `SHA256SUMS.txt` so you can check
-your copy against the release.
-
-**Updating:** run the new version's Setup and install to the same folder. Your settings and saves are kept.
-
-**Uninstalling:** Windows Settings → Apps → **Sixty-Four Samurai** → Uninstall, or run `Uninstall.exe` in the
-install folder. It asks whether to keep your settings and saves.
-
-## Playing
-
-At the title screen, press **Start** to open the mode menu:
-
-- **Arcade**: the usual one-player game against the computer.
-- **Versus**: two players. The game goes straight to the character select screen with both players in.
-- **Training**: one player practises against a dummy controlled by the other side.
-
-Credits are handled for you: the coin buttons aren't needed and the credit count is hidden.
-
-Default controls:
-
-| | Controller | Keyboard, player 1 | Keyboard, player 2 |
-| --- | --- | --- | --- |
-| Stick | D-pad or left stick | Arrow keys | R F D G |
-| Buttons A B C D | A B X Y | Z X C V | A S Q W |
-| Start | Start | 1 | 2 |
-| Menu | Back + Start together | Tab or Esc | |
-
-The A B C D buttons are the arcade's four buttons. The Moves page of the menu shows each character's moves
-and their inputs.
-
-## The menu
-
-Press **Back + Start** together on a controller (View + Menu on newer Xbox pads), or **Tab** / **Esc** on the
-keyboard. The game pauses while the menu is open. Q / E or the shoulder buttons change page.
-
-| Page | What's there |
-| --- | --- |
-| **Display** | Window, borderless or exclusive full screen, window size, monitor, picture shape (4:3, stretch, whole-number scale, widescreen), widescreen HUD placement, enhanced or original graphics, quality, screen filter, frame pacing, frame-rate counter, graphics card |
-| **Audio** | Volume, mute, soundtrack (System Audio, Original (CD), Arranged), music file volume, character themes in Arcade Mode |
-| **Controls** | Control scheme (Standard or Custom), any key or button for each control (up to three per control), what each stick does, stick dead zone, restore defaults |
-| **Game** | Language / region, the arcade's save memory, Versus re-pick, 60 FPS fights (experimental), practice options, the debug menu and animation viewer |
-| **Rules** | The arcade's operator settings, where the game has them in the menu: difficulty, attack power, timer speed, continue, blood, move commands on screen, demo sound |
-| **Moves** | The move list for either player's character, in English or Japanese |
-| **Online** | Host or join an online game, input delay, this PC's address |
-| **System** | Skip the start-up, the arcade's own operator menu, the jukebox, restart, quit |
-
-Hot keys:
-
-| Key | Does |
-| --- | --- |
-| Alt+Enter or F11 | Window / full screen |
-| F9 | Enhanced / original graphics |
-| F12 | Screenshot, as shown (saved in `screenshots\`) |
-| F8 | Clean screenshot: no menu, messages or debug text |
-| F5 | Pause with nothing drawn over the picture (F5 again to go on) |
-| F6 | Frame advance: one arcade frame per press |
-| F2 | The arcade's Test button (operator menu) |
-
-The screenshot, pause and frame-advance keys can be changed in `controls.ini`.
-
-## Graphics and display
-
-- **Picture shape:** Arcade 4:3, stretch to fill, 4:3 at a whole-number scale, or **Widescreen**. In
-  widescreen, fights and the pre-fight intros fill the screen up to 21:9 and show more of the stage. The title,
-  select and other 2D screens stay 4:3 in the middle.
-- **Widescreen display:** keep the health bars where the arcade put them, or move them out to the screen
-  edges.
-- **Graphics:** *Enhanced* redraws the 3D on your graphics card at high resolution (Quality sets how high;
-  Auto keeps 60 fps), with smoother sprites and backgrounds. *Original* draws the arcade's own 512×448 picture, shown at 4:3.
-- **Screen filter:** Sharp, Smooth, Scanlines, or Scanlines (boosted), which brightens the picture to make up for
-  the darker lines.
-- **Frame pacing:** *Arcade speed* runs at the board's own 59.43 Hz. *Display vsync* is smoother on 60 Hz
-  screens but about 1% fast.
-- **60 FPS fights** (Game page, experimental, offline only):
-  In *Samurai Shodown 64*, choose *Enhanced* graphics to see an intermediate 3D pose between updates.
-  The game keeps its original input and combat timing. Full poses appear one refresh later (about 17 ms).
-  Fast turns and camera cuts can still look abrupt. In *Warriors Rage*, the game itself runs fights at
-  60 updates a second instead of 30.
-
-## Sound and music
-
-The arcade's sound board (its V53 CPU and L7A1045 sound chip) runs alongside the game, so music, effects and
-voices are the arcade's own.
-
-**Soundtrack** (Audio page):
-- **System Audio**: the board's own music.
-- **Original (CD)**: your music files play in place of the board's songs. Put them in a `music` folder next to
-  the game, named by song number in two hex digits: `05.mp3`, `0A.flac`, … (MP3, WAV, FLAC, AAC / M4A or WMA).
-- **Arranged**: the same, but a song that also has an arranged file (`05a.mp3`) plays that instead.
-
-Songs without a file play the board's own. `tracks.ini` (`tracks_sams64_2.ini` for Warriors Rage) names the
-songs and can be edited. **Use character themes in Arcade Mode** plays the opponent's theme in one-player
-fights, as Versus does.
-
-**Jukebox** (System page): restarts into a player for every song, effect and voice, played by the board.
-
-## Controls
-
-- **Xbox (XInput) controllers** and **other controllers** (PlayStation, Switch Pro, arcade sticks, other USB
-  or Bluetooth pads, through DirectInput) both work. The first controller is player 1, the second player 2.
-  Pads can be plugged in while the game runs.
-- **Standard scheme:** the D-pad and left stick are the arcade stick; A B X Y are the arcade's A B C D (the
-  Neo Geo layout). **Custom** is your own layout: change anything on the Controls page and the scheme becomes
-  Custom.
-- **Changing a control:** choose it on the Controls page, then press a key or a button. Up to three keys or
-  buttons per control. The same button can be on several controls.
-- Everything is kept in `controls.ini`, which can also be edited by hand (the comments at its top explain it).
-
-## Practice and training
-
-**Training** is on the title-screen mode menu. The **Game** page has practice options that work in any
-offline fight. None of them are saved when you quit.
-
-- **Freeze the timer**: the fight clock and select-screen timer stand still.
-- **1P / 2P health**: Normal, Infinite, or Recover (never knocked out, refills a second after the last hit).
-- **1P / 2P rage gauge**: Normal, Infinite or Recover.
-- **Frame data**: each player's last move at the sides of the screen: startup, active, recovery, advantage,
-  stun, hit stop and damage.
-- **Hit spheres** and other readouts from the developers' debug switches.
-- **Player 1 / 2 plays as**: characters the select screen doesn't offer (the bosses).
-- **Animation viewer** and **debug menu**: the developers' own tools, left in the games.
-- **Moves** page: every character's moves with their inputs, from `movelist.ini` /
-  `movelist_sams64_2.ini`, which you can edit.
-
-## Playing online
-
-> [!NOTE]
-> Online play is new in this beta. It works well on a home network; please report how it goes over the
-> internet.
-
-Two players, each on their own PC with the same version of Sixty-Four Samurai built from the same ROMs, play
-one game together. It uses **rollback**: each PC runs ahead with a guess of the other player's input and
-corrects quietly when the real input arrives, so ordinary connections feel smooth.
-
-1. **The host:** menu → **Online** → **Host a game**. The game restarts and waits for the other player. The
-   host's game settings are used for the session (they don't change the joining player's own settings).
-2. **The other player:** menu → **Online** → **Address to join**, type the host's address, then **Join a
-   game**.
-3. Both games restart from power-on together and play in step. **Leave the online game** ends it for both.
-
-- On a **home network**, use the host PC's local address (shown on the Online page, for example 192.168.1.20).
-- Over the **internet**, use the host's public address, and the host's router must forward **UDP port 7600**
-  to the host's PC. A virtual-LAN program (Tailscale, ZeroTier and the like) avoids the port forward.
-- **Input delay** (host's choice) adds a frame or two of delay for fewer corrections on a distant connection.
-- The two games check each other regularly. If they ever go out of step, both players are told and the games
-  restart into ordinary play.
-
-**Security:** only controller input, frame numbers, acknowledgements, timing hints and checksums travel
-between the two PCs, in small fixed-size packets that are checked strictly; anything unexpected is dropped.
-Nothing received from the other player can run code, read or write files, or change anything outside that
-session of the game.
-
-## Your files
-
-Everything is in the install folder:
-
-| File | What it is |
-| --- | --- |
-| `SamuraiShodown64.exe`, `SamuraiShodown64WR.exe` | The games |
-| `settings.ini` | Your settings |
-| `controls.ini` | Keys, controller buttons and schemes |
-| `nvram.bin`, `nvram_sams64_2.bin` | Each game's arcade save memory: operator settings and records |
-| `movelist.ini`, `movelist_sams64_2.ini` | The move lists shown in the menu |
-| `tracks.ini`, `tracks_sams64_2.ini` | Song names, and which music file plays for each song |
-| `music\` | Your music files, if you add any |
-| `screenshots\` | F12 / F8 screenshots |
-| `sams64.log`, `sams64_2.log` | What happened in the last run (`.old.log`: the run before) |
-| `roms\` | Your ROM files, unpacked. The games read them from here. |
-
-## Troubleshooting
-
-- **Setup says ROM files are missing or different:** your zip is a different revision or a bad dump. Use the
-  MAME sets named above, from a current MAME ROM set.
-- **The game doesn't start, or the picture is black:** update your graphics driver. On a PC with two graphics
-  cards, choose the other card on the Display page. The `.log` file says what went wrong.
-- **The game stutters or runs slightly fast:** try the other Frame pacing choice on the Display page (Arcade
-  speed is exact; Display vsync is smoother on 60 Hz screens), or set Quality to Auto.
-- **A controller isn't seen:** plug it in before or while the game runs, then check the Controls page. Close
-  other programs that take the controller over (Steam Input, DS4Windows), or let them pose as an Xbox pad.
-- **An antivirus program blocks a game:** the games are compiled on your PC, so they are new to every
-  antivirus. Allow them; the full source they were built from is in this repository.
-- **Online, the other player can't connect:** check the address, that the host's router forwards UDP port
-  7600, and that Windows Firewall lets the game through (Windows may ask the first time you host).
-
-## Reporting a problem
-
-Open an [issue](https://github.com/RaddSpencer/Sixty-FourSamurai/issues). Say which game, what you did and
-what happened, and attach the game's `.log` file from the install folder (both players' for online
-problems). A screenshot (F12) helps for picture problems. If you can, say whether the same thing happens in
-MAME: some glitches are the arcade game's own.
-
-## Known gaps
-
-- The pause menu's character portrait is not drawn yet.
-- Warriors Rage's 60 FPS fights are experimental: some timers inside fights may run fast. Not available online.
-- Online play has been tested on one PC and a home network so far.
-- Windows only.
-
-## For developers
-
-Sixty-Four Samurai is a static recompilation. The games' MIPS (VR4300) code is translated to C by
-[N64Recomp](https://github.com/N64Recomp/N64Recomp) and compiled together with a hand-written C++ runtime in
-`recomp/runtime/` that stands in for the Hyper Neo Geo 64: the memory map and interrupts, the 2D and 3D
-video (Direct3D 11), the V53 sound CPU and L7A1045 sound chip, the TLCS-870 I/O microcontroller, the front
-end (menus, settings, input) and the netplay.
-
-| Path | What it is |
-| --- | --- |
-| `recomp/runtime/` | The runtime; `games/sams64.cpp` and `games/sams64_2.cpp` hold what is particular to each game |
-| `recomp/sams64.toml`, `recomp/sams64_2.toml` | N64Recomp configuration for each game |
-| `tools/` | ROM unpacking, symbol and function tables, the build script |
-| `tools/install/` | Setup, the from-ROM build it runs, and the release packager |
-| `NOTES.md` | The project diary: findings, how things were checked, open questions |
-
-**Building** (developer machine): put llvm-mingw and a built N64Recomp in `third_party/` (see `NOTES.md`),
-put the ROM zips (sams64.zip, sams64_2.zip, hng64.zip) in one folder, then (-Roms names that folder;
-the default is C:\dev\hng64):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64 -Roms C:\path\to\roms
-```
-
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\recomp_sams.ps1 -Game sams64_2 -Roms C:\path\to\roms
-```
-
-**The release package:** `python tools\install\make_package.py` writes `dist\SixtyFourSamurai-<version>-Setup.zip`.
-
-Nothing made from the ROMs is ever committed or shipped: ROM dumps and generated code stay in ignored
-folders (`work/`, `recomp/generated_*`), and players build the games from their own ROMs.
-
-## Credits and licences
-
-- **[ReBuriki](https://github.com/QuietClubGames/ReBuriki)**, a PC recompilation of another Hyper Neo Geo 64
-  game. Its runtime, front end, installer and tools are this project's starting point.
-- **[N64Recomp](https://github.com/N64Recomp/N64Recomp)** by Wiseguy: the MIPS-to-C translator.
-- **[MAME](https://www.mamedev.org/)**: the Hyper Neo Geo 64 driver and the V53, L7A1045 and TLCS-870 cores,
-  which parts of the runtime are ported from (each file's header names its authors).
-- **ReLayer**: the front end and Setup that ReBuriki adapted.
-- **[llvm-mingw](https://github.com/mstorsjo/llvm-mingw)** and **Python**, which Setup carries to build the
-  games.
-
-This project's own code is under the MIT License. The parts ported from MAME keep MAME's licences
-(LGPL-2.1-or-later or BSD-3-Clause). See [LICENSE.md](LICENSE.md) and the `licenses` folder.
-
-Samurai Shodown, Samurai Shodown 64, Hyper Neo Geo 64 and SNK are trademarks of their owners. This is an
-unofficial fan project, not connected with or endorsed by SNK.
+This is an independent fan project. SNK and the other rights holders retain their respective trademarks.
