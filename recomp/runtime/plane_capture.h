@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include <utility>
 #include <cmath>
 #include <cstdint>
 namespace plane {
@@ -27,10 +28,11 @@ struct Shot {
 inline Shot current,half,picture;
 // Flat shadow blocks for all fighters, including the alternate LODs.
 inline bool shadow(unsigned id){return id>=0x24a97b && id<=0x24af47 && (id-0x24a97b)%7==0;}
-inline void snapshot(bool mid){
+inline void snapshot(bool mid,bool clearAfter){
     auto& s=mid?half:current;
     // At 30 fps the same native display list can be presented twice.
     // Retain it until the actual vblank clear, just like g_hd_tris.
-    picture=s;
+    if(clearAfter) std::swap(picture,s);
+    else picture=s;
 }
 }

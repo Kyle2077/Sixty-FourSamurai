@@ -19,9 +19,11 @@ bool load(){
     file.resize(file.find_last_of(L"\\/")+1);file+=filename;
     FILE* f=_wfopen(file.c_str(),L"rb");if(!f)return false;
     char magic[8];
-    std::vector<unsigned char> rgba(w*h*4);
-    bool valid=fread(magic,1,8,f)==8 && !memcmp(magic,magicTag,8) &&
-        fread(rgba.data(),1,rgba.size(),f)==rgba.size() && fgetc(f)==EOF;
+    if(fread(magic,1,8,f)!=8 || memcmp(magic,magicTag,8)){fclose(f);return false;}
+    // fread fills every byte. Avoid zeroing up to 64 MiB before reading it.
+    const size_t bytes=size_t(w)*h*4;
+    std::unique_ptr<unsigned char[]> rgba(new(std::nothrow) unsigned char[bytes]);
+    bool valid=rgba && fread(rgba.get(),1,bytes,f)==bytes && fgetc(f)==EOF;
     fclose(f); if(!valid)return false;
     D3D11_TEXTURE2D_DESC d={};d.Width=w;d.Height=h;d.ArraySize=1;d.SampleDesc.Count=1;
     d.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -29,7 +31,7 @@ bool load(){
     d.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
     ID3D11Texture2D* t=nullptr;
     if(FAILED(g_dev->CreateTexture2D(&d,nullptr,&t)))return false;
-    g_ctx->UpdateSubresource(t,0,nullptr,rgba.data(),w*4,0);
+    g_ctx->UpdateSubresource(t,0,nullptr,rgba.get(),w*4,0);
     bool ok=SUCCEEDED(g_dev->CreateShaderResourceView(t,nullptr,&srv));
     release(t);if(!ok)return false;
     g_ctx->GenerateMips(srv);

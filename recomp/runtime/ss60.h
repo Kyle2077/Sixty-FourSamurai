@@ -4,11 +4,14 @@ namespace ss60 {
 struct Pose { float obj[16], cam[16]; };
 struct View { float mv[16], obj[16]; bool draw=false; };
 using Key = std::tuple<u32,u16,u16,u32,int>;
-static std::map<Key,Pose> previous, current;
-static std::map<Key,int> instances;
+// Occurrences of a repeated packet are paired in submission order.
+// Each slot is read once, then replaced in place for the next frame.
+struct Track { std::vector<Pose> poses; size_t used=0; };
+static std::map<Key,Track> tracks;
 static std::vector<HdTri> tris;
 static u32 stamp=~0u, lastTick=0, lastPart=~0u, lastSelect=0;
 static unsigned matched=0, blocks=0;
+static bool transferred=false;
 static bool stage=false, enabled=false, adjacent=false;
 static const bool trace=std::getenv("SS64_LOG_60")!=nullptr;
 
@@ -54,9 +57,15 @@ static void start(u32 f) {
     adjacent=enabled && active && f==stamp+2;
     enabled=active;
     stamp=f;
-    previous.clear();
-    if(adjacent) previous.swap(current);
-    current.clear(); instances.clear(); tris.clear(); matched=blocks=0;
+    if(!adjacent) tracks.clear();
+    else for(auto it=tracks.begin();it!=tracks.end();) {
+        auto& track=it->second;
+        if(!track.used) { it=tracks.erase(it); continue; }
+        track.poses.resize(track.used);
+        track.used=0;
+        ++it;
+    }
+    transferred=false; tris.clear(); matched=blocks=0;
 }
 // Polar decomposition of the midpoint of two near-rigid transforms.
 // Never blend a large cut, a handedness change, or a scaled basis.
@@ -88,34 +97,54 @@ bool halfway(const float* a,const float* b,float* out) {
     std::copy_n(r,16,out);
     return true;
 }
+// Many consecutive parts have exactly the same camera pair. Cache both
+// the result and the rejection status so a cut still suppresses object blending.
+static bool cameraHalf(const float* a,const float* b,float* out) {
+    constexpr size_t bytes=16*sizeof(float);
+    if(!memcmp(a,b,bytes)) { memcpy(out,b,bytes); return true; }
+    static float from[16],to[16],value[16];
+    static bool valid=false,accepted=false;
+    if(!valid || memcmp(a,from,bytes) || memcmp(b,to,bytes)) {
+        memcpy(from,a,bytes); memcpy(to,b,bytes);
+        accepted=halfway(a,b,value);
+        valid=true;
+    }
+    memcpy(out,value,bytes);
+    return accepted;
+}
+
 static View prepare(u32 rom,u16 flags,const float* obj,int mount) {
     View v;
     if(!enabled) return v;
-    Key key{rom,flags,m_paletteState3d,m_dl_upload,mount<<20};
-    const int occurrence=instances[key]++;
-    std::get<4>(key)+=occurrence;
-    Pose& p=current[key];
-    std::copy_n(obj,16,p.obj); std::copy_n(m_cameraMatrix,16,p.cam);
+    auto& track=tracks[{rom,flags,m_paletteState3d,m_dl_upload,mount}];
+    const size_t index=track.used++;
+    const bool found=index<track.poses.size();
+    if(!found) track.poses.emplace_back();
+    Pose& p=track.poses[index];
     ++blocks;
-    if(!adjacent) return v;
-    float cam[16];
-    std::copy_n(obj,16,v.obj); std::copy_n(p.cam,16,cam);
-    auto it=previous.find(key);
-    // New or unmatched effects draw at the current transform.
-    if(it!=previous.end() && halfway(it->second.cam,p.cam,cam) &&
-       halfway(it->second.obj,p.obj,v.obj)) ++matched;
-    if(m_dl_upload & 0x400) matmul4(v.mv,cam,v.obj);
-    else std::copy_n(v.obj,16,v.mv);
-    v.draw=true;
+    if(adjacent) {
+        float cam[16];
+        if(found && cameraHalf(p.cam,m_cameraMatrix,cam)) {
+            if(halfway(p.obj,obj,v.obj)) ++matched;
+        } else {
+            std::copy_n(m_cameraMatrix,16,cam);
+            std::copy_n(obj,16,v.obj);
+        }
+        if(m_dl_upload & 0x400) matmul4(v.mv,cam,v.obj);
+        else std::copy_n(v.obj,16,v.mv);
+        v.draw=true;
+    }
+    std::copy_n(obj,16,p.obj); std::copy_n(m_cameraMatrix,16,p.cam);
     return v;
 }
 
 // Use the original, still unclipped triangle. Re-evaluate the facing, lighting
 // and wide projection with its half-step transform, including newly visible faces.
-static void project(const View& v, const polygon& p, u16 flags) {
+static void project(const View& v, const polygon& p, u16 flags, const float (*shadow)[4]) {
     if(p.n!=3 || tris.size()>200000) return;
     float eye[4], normal[4];
-    vecmatmul4(eye,v.mv,p.vert[0].worldCoords);
+    if(shadow) std::copy_n(shadow[0],4,eye);
+    else vecmatmul4(eye,v.mv,p.vert[0].worldCoords);
     if(eye[2]>0) return;
     if(flags&0x10) {
         vecmatmul4(normal,v.mv,p.faceNormal);
@@ -125,7 +154,10 @@ static void project(const View& v, const polygon& p, u16 flags) {
     for(int i=0;i<3;++i) {
         const polyVert& a=p.vert[i];
         float c[4];
-        if(i) vecmatmul4(eye,v.mv,a.worldCoords);
+        if(i) {
+            if(shadow) std::copy_n(shadow[i],4,eye);
+            else vecmatmul4(eye,v.mv,a.worldCoords);
+        }
         vecmatmul4(c,m_projectionMatrix,eye);
         float l=a.light;
         if((flags&8) && m_lightStrength>0 && !p.arc) {
@@ -154,7 +186,8 @@ static void project(const View& v, const polygon& p, u16 flags) {
     }
 }
 static bool midpoint(u32 f) {
-    return adjacent && stamp+1==f && matched && !tris.empty() &&
+    // A clean screenshot can recompose the same backdrop after snapshot.
+    return adjacent && stamp+1==f && matched && (transferred || !tris.empty()) &&
         !g_hd_tris.empty() && requested();
 }
 static bool present() {

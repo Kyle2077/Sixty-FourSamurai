@@ -446,10 +446,10 @@ static const Item k_controls_std[] = {
     BIND("Button B", "The arcade's B button.", 5),
     BIND("Button C", "The arcade's C button.", 6),
     BIND("Button D", "The arcade's D button.", 7),
-    BINDV("A+B",   "Press arcade buttons A and B together.", FB_AB, bind_combos_enabled),
-    BINDV("X+Y",   "Press arcade buttons C and D together.", FB_XY, bind_combos_enabled),
-    BINDV("B+X",   "Press arcade buttons B and C together.", FB_BX, bind_combos_enabled),
-    BINDV("A+B+X", "Press arcade buttons A, B and C together.", FB_ABX, bind_combos_enabled),
+    BINDV("Buttons A+B",   "One press activates buttons A and B together.", FB_AB, bind_combos_enabled),
+    BINDV("Buttons C+D",   "One press activates buttons C and D together.", FB_CD, bind_combos_enabled),
+    BINDV("Buttons B+C",   "One press activates buttons B and C together.", FB_BC, bind_combos_enabled),
+    BINDV("Buttons A+B+C", "One press activates buttons A, B and C together.", FB_ABC, bind_combos_enabled),
     BIND("Start", "The cabinet's Start button.", 8),
     BIND("Insert coin", "Puts a coin in.", 9),
     CHOICE("Left stick", "Whether the left stick works as the arcade stick.", get_lstick_std, set_lstick_std, k_role_std, nullptr),
@@ -1467,7 +1467,11 @@ static void draw_capture(float vw, float vh, int action) {
     y += 70;
     float pulse = 0.5f + 0.5f * sinf(g_time * 5.0f);
     uip_rect(px + 54, y + 10, 10, 10, 5, fade(COL_GOLD, 0.3f + 0.7f * pulse), fade(COL_GOLD, 0.3f + 0.7f * pulse), 0, 0, 0);
-    uip_text(px + 78, y, UI_FONT_SMALL, COL_TEXT, tr("Press a controller button to add it. Press it again to take it off."));
+    const int fb = action_fb(action);
+    const bool shortcut = bind_combos_enabled() && fb >= FB_AB;
+    uip_text(px + 78, y, UI_FONT_SMALL, COL_TEXT, tr(shortcut
+        ? "Press a pad button to move it here. Press again to remove it."
+        : "Press a controller button to add it. Press it again to take it off."));
     uip_text(px + 78, y + 34, UI_FONT_SMALL, COL_TEXT, tr("Press a key to make it the keyboard key."));
     float fy = py + Hh - 76;
     uip_rect(px + 40, fy, W - 80, 1, 0, COL_LINE, COL_LINE, 0, 0, 0);

@@ -20,13 +20,15 @@ static void begin(unsigned arena,bool winter){
     unsigned now=soil::tick,r=hw_read32(0x8006a4a8);
     if(!winter){stage=~0u;return;}
     if(now<prev || now-prev>5 || round!=r || stage!=arena){
-        count=0;std::memset(snowbank::marks,0,sizeof(snowbank::marks));++snowbank::revision;
+        count=0;std::memset(snowbank::marks,0,sizeof(snowbank::marks));
+        snowbank::changes={0,0,side,side};++snowbank::revision;
     }
     prev=now;round=r;stage=arena;
     static unsigned disabledRevision=~0u;
     if(!sun::environment()){
         if(count || snowbank::revision!=disabledRevision){
             count=0;std::memset(snowbank::marks,0,sizeof(snowbank::marks));
+            snowbank::changes={0,0,side,side};
             disabledRevision=++snowbank::revision;
         }
         return;
@@ -110,6 +112,8 @@ static void hit(int player,int type,Vec eye,Vec direction,float length,float for
         t.packed=(unsigned char)(t.packed+(255-t.packed)*pack);
         t.rim=(unsigned char)std::min(255.f,t.rim*(1-pack)+push*239);
     }
+    // marks[j*side+i] uses z as texture X and x as texture Y.
+    snowbank::changes.include(cz,cx,radius);
     ++snowbank::revision;
     if(!emit)return;
     for(int k=picked;k<24;++k)q.point[k]=q.point[k%picked];

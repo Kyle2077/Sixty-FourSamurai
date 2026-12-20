@@ -55,7 +55,7 @@ constexpr unsigned canonical(unsigned id){
     return id;
 }
 struct Vertex {float v[20];};
-struct Mesh {unsigned id,start,n;};
+struct Mesh {unsigned id,start,n; std::vector<unsigned> collar;};
 struct Bundle {
     std::vector<Vertex> verts;
     std::vector<unsigned> indices;
@@ -88,7 +88,7 @@ struct Bundle {
         for(unsigned j=0;j<count;++j){
             if(fread(h,4,3,f)!=3||actor(h[0],fighterID(which))!=which || h[1]>20000 || h[2]>(h[0]==0x1311ff||h[0]==0x131ca2?90000u:80000u) || h[2]%3 ||
                verts.size()+h[1]>60000 || indices.size()+h[2]>200000)return false;
-            for(auto m:meshes)if(m.id==h[0])return false;
+            for(const auto& m:meshes)if(m.id==h[0])return false;
             const bool driver=h[0]==0x130e2b||h[0]==0x130e39;
             if((h[1]==0)!=driver || (h[2]==0)!=driver)return false;
             unsigned base=unsigned(verts.size()),start=unsigned(indices.size());
@@ -102,6 +102,16 @@ struct Bundle {
             for(size_t i=start;i<indices.size();i++){
                 if(indices[i]>=h[1])return false;
                 indices[i]+=base;
+            }
+            // The collar clearance is a maximum over vertex positions.
+            // Keep each referenced high vertex once, in first-use order.
+            if(which==8 && (h[0]==0x131746 || h[0]==0x13177e)){
+                std::vector<bool> used(h[1]);
+                for(size_t i=start;i<indices.size();++i){
+                    unsigned k=indices[i];
+                    if(!used[k-base] && verts[k].v[1]>=35.f)meshes.back().collar.push_back(k);
+                    used[k-base]=true;
+                }
             }
         }
         return fgetc(f)==EOF;
@@ -149,8 +159,10 @@ struct Face {
         clear();
         D3D11_TEXTURE2D_DESC d{};g_rt_ms->GetDesc(&d);
         d.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        if(d.SampleDesc.Count==1)d.BindFlags|=D3D11_BIND_SHADER_RESOURCE;
         if(FAILED(g_dev->CreateTexture2D(&d,nullptr,&raw)) ||
            FAILED(g_dev->CreateRenderTargetView(raw,nullptr,&target)))return false;
+        if(d.SampleDesc.Count==1)return SUCCEEDED(g_dev->CreateShaderResourceView(raw,nullptr,&srv));
         d.SampleDesc.Count=1;d.SampleDesc.Quality=0;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         return SUCCEEDED(g_dev->CreateTexture2D(&d,nullptr,&single)) &&
                SUCCEEDED(g_dev->CreateShaderResourceView(single,nullptr,&srv));
@@ -210,9 +222,8 @@ void clearCollar(int side){
     float head[12],body[12];memcpy(head,h->v,sizeof head);memcpy(body,t->v,sizeof body);
     auto smooth=[](float a){a=std::clamp(a,0.f,1.f);return a*a*(3.f-2.f*a);};
     float high=0;
-    for(unsigned j=chest->start;j<chest->start+chest->n;++j){
-        auto v=lib.verts[lib.indices[j]].v;
-        if(v[1]<35.f)continue;
+    for(unsigned k:chest->collar){
+        const auto* v=lib.verts[k].v;
         float local[3]={};
         for(int r=0;r<12;r+=4){
             float d=(body[r+3]-head[r+3])*32768.f;
@@ -248,13 +259,14 @@ bool drawable(const HdTri& t){
     if(!who)return haoh::ready && haoh::active().find(t.palOffset).n;
     return active && gpu[who].ready && bundle(who).find(t.palOffset);
 }
-void draw(const HdTri& t,const HdTri* prev,bool shadow){
+void draw(const HdTri& t,const HdTri* prev,bool shadow,haoh::Bindings& bindings){
     unsigned id=t.palOffset;
     int who=actor(t);
-    if(!who){haoh::draw(t,prev);return;}
-    if(!drawable(t))return;
-    auto& g=gpu[who];auto mesh=bundle(who).find(id);
-    if(!mesh->n)return;
+    if(!who){haoh::draw(t,prev,bindings);return;}
+    auto& g=gpu[who];
+    if(!active || !g.ready)return;
+    auto mesh=bundle(who).find(id);
+    if(!mesh || !mesh->n)return;
     int side=t.texPageSmall&1;
     float pose[36]{};memcpy(pose,t.v,21*sizeof(float));
     pose[22]=float(id&(id>=0x250000?65535u:4095u));
@@ -281,38 +293,47 @@ void draw(const HdTri& t,const HdTri* prev,bool shadow){
         g_ctx->OMSetRenderTargets(3,targets,g_dsv_ms);
     }
     g_ctx->UpdateSubresource(cb,0,nullptr,pose,0,0);
-    g_ctx->VSSetConstantBuffers(3,1,&cb);
-    ID3D11Buffer* bufs[]={cb,g.palette};g_ctx->PSSetConstantBuffers(3,2,bufs);
-    ID3D11ShaderResourceView* views[]={g.guide,(!shadow&&(id==0x131142||id==0x13179a)&&f.valid)?f.srv:nullptr};
-    g_ctx->PSSetShaderResources(8,2,views);
-    g_ctx->PSSetSamplers(6,1,&g_samp_linear);
-    UINT stride=sizeof(Vertex),off=0;
-    g_ctx->IASetInputLayout(layout);
-    g_ctx->IASetVertexBuffers(0,1,&g.vb,&stride,&off);
-    g_ctx->IASetIndexBuffer(g.ib,DXGI_FORMAT_R32_UINT,0);
-    g_ctx->VSSetShader(g.customVS?g.customVS:vs,nullptr,0);g_ctx->PSSetShader(g.ps,nullptr,0);
+    if(bindings.actor!=who){
+        bindings.actor=who;
+        g_ctx->VSSetConstantBuffers(3,1,&cb);
+        ID3D11Buffer* bufs[]={cb,g.palette};g_ctx->PSSetConstantBuffers(3,2,bufs);
+        g_ctx->PSSetShaderResources(8,1,&g.guide);
+        g_ctx->PSSetSamplers(6,1,&g_samp_linear);
+        UINT stride=sizeof(Vertex),off=0;
+        g_ctx->IASetInputLayout(layout);
+        g_ctx->IASetVertexBuffers(0,1,&g.vb,&stride,&off);
+        g_ctx->IASetIndexBuffer(g.ib,DXGI_FORMAT_R32_UINT,0);
+        g_ctx->VSSetShader(g.customVS?g.customVS:vs,nullptr,0);g_ctx->PSSetShader(g.ps,nullptr,0);
+    }
+    const bool under=!shadow && (id==0x131142 || id==0x13179a) && f.valid;
+    if(under)g_ctx->PSSetShaderResources(9,1,&f.srv);
     g_ctx->DrawIndexed(mesh->n,mesh->start,0);
-    views[0]=views[1]=nullptr;g_ctx->PSSetShaderResources(8,2,views);
+    if(under){
+        ID3D11ShaderResourceView* none=nullptr;
+        g_ctx->PSSetShaderResources(9,1,&none);
+    }
     if(capture){
         ID3D11RenderTargetView* pair[]={g_rtv_ms,celmask::target};
         g_ctx->OMSetRenderTargets(celmask::srv?2:1,pair,g_dsv_ms);
         if(g_rt_samples>1)g_ctx->ResolveSubresource(f.single,0,f.raw,0,DXGI_FORMAT_R8G8B8A8_UNORM);
-        else g_ctx->CopyResource(f.single,f.raw);
         f.valid=true;
         // The depth test keeps the first pass and fills only the deferred forelock.
         if(sogHead){
             pose[23]=2.f;
             g_ctx->UpdateSubresource(cb,0,nullptr,pose,0,0);
-            g_ctx->PSSetShaderResources(9,1,&f.srv);
+            // Sogetsu's deferred forelock originally samples only the face
+            // capture. Restore the guide for the next regular mesh.
+            ID3D11ShaderResourceView* forelock[]={nullptr,f.srv};
+            g_ctx->PSSetShaderResources(8,2,forelock);
             g_ctx->DrawIndexed(mesh->n,mesh->start,0);
-            ID3D11ShaderResourceView* none=nullptr;
-            g_ctx->PSSetShaderResources(9,1,&none);
+            ID3D11ShaderResourceView* regular[]={g.guide,nullptr};
+            g_ctx->PSSetShaderResources(8,2,regular);
         }
     }
-    g_ctx->IASetIndexBuffer(nullptr,DXGI_FORMAT_R32_UINT,0);
-    stride=sizeof(GpuVert);
-    g_ctx->IASetInputLayout(g_il3d);
-    g_ctx->IASetVertexBuffers(0,1,&g_vb,&stride,&off);
-    g_ctx->VSSetShader(g_vs3d,nullptr,0);g_ctx->PSSetShader(g_ps3d,nullptr,0);
+}
+void draw(const HdTri& t,const HdTri* prev,bool shadow){
+    haoh::Bindings bindings;
+    draw(t,prev,shadow,bindings);
+    bindings.restore();
 }
 } // namespace cast

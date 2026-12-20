@@ -445,7 +445,7 @@ struct Bindings {
 };
 static Bindings g_b;
 static const char* k_fb_names[FB_COUNT] = {"up", "down", "left", "right", "b1", "b2", "b3", "b4", "start", "coin",
-                                           "select", "other", "guard", "ab", "xy", "bx", "abx"};
+                                           "select", "other", "guard", "ab", "cd", "bc", "abc"};
 static const char* const k_scheme_names[SCHEME_COUNT] = {"modern", "classic", "buttons", "custom"};
 static const char* const k_role_names[3] = {"moves", "attacks", "off"};
 
@@ -473,9 +473,9 @@ static const PadLayout k_std = {{DPAD, S(SRC_A), S(SRC_B), S(SRC_X), S(SRC_Y), S
 static const PadLayout k_ss64 = [] {
     PadLayout layout = k_std;
     layout.pad[FB_AB]  = S(SRC_LB);
-    layout.pad[FB_XY]  = S(SRC_LT);
-    layout.pad[FB_BX]  = S(SRC_RB);
-    layout.pad[FB_ABX] = S(SRC_RT);
+    layout.pad[FB_CD]  = S(SRC_LT);
+    layout.pad[FB_BC]  = S(SRC_RB);
+    layout.pad[FB_ABC] = S(SRC_RT);
     return layout;
 }();
 #undef DPAD
@@ -507,9 +507,9 @@ static void defaults(Bindings* b) {
     memcpy(b->key[1], p2, sizeof p2);
     if (bind_combos_enabled()) {
         b->key[0][FB_AB]  = 'O';
-        b->key[0][FB_XY]  = 'L';
-        b->key[0][FB_BX]  = 'Y';
-        b->key[0][FB_ABX] = 'H';
+        b->key[0][FB_CD]  = 'L';
+        b->key[0][FB_BC]  = 'Y';
+        b->key[0][FB_ABC] = 'H';
     }
     for (int pl = 0; pl < 2; pl++) { b->scheme[pl] = SCHEME_MODERN; b->custom[pl] = preset(SCHEME_MODERN); }
     b->deadzone = 0.35f;
@@ -525,6 +525,31 @@ static char* trim(char* s) {
 static int name_index(const char* v, const char* const* names, int n) {
     for (int i = 0; i < n; i++) if (!_stricmp(v, names[i])) return i;
     return -1;
+}
+
+static int binding_index(const char* name) {
+    // Older files named shortcuts after the default Xbox face buttons.
+    if (!_stricmp(name, "xy")) return FB_CD;
+    if (!_stricmp(name, "bx")) return FB_BC;
+    if (!_stricmp(name, "abx")) return FB_ABC;
+    return name_index(name, k_fb_names, FB_COUNT);
+}
+
+// Old layouts could add R1 to A+B without removing the default R1 -> B+C.
+// Prefer a reassigned button over its default. If two custom shortcuts claim
+// it, keep the first in menu order. Independent single-button binds may coexist.
+static void resolve_pad_shortcuts(PadLayout& layout) {
+    auto& pad = layout.pad;
+    uint32_t reassigned = 0;
+    for (int t = FB_B1; t <= FB_B4; ++t) reassigned |= pad[t] & ~k_ss64.pad[t];
+    for (int t = FB_AB; t < FB_COUNT; ++t) reassigned |= pad[t] & ~k_ss64.pad[t];
+
+    uint32_t claimed = 0;
+    for (int t = FB_AB; t < FB_COUNT; ++t) {
+        pad[t] &= ~(claimed | (k_ss64.pad[t] & reassigned));
+        claimed |= pad[t];
+    }
+    for (int t = FB_B1; t <= FB_B4; ++t) pad[t] &= ~claimed;
 }
 
 // controls.ini:  p1_scheme = modern   p1_b1_key = Z   p1_b1_pad = LT LB   p1_left_stick = moves   ...
@@ -577,7 +602,7 @@ static void load(Bindings* b, const char* path) {
         if (!us) continue;
         *us = 0;
         const char *what = rest, *dev = us + 1;
-        const int t = name_index(what, k_fb_names, FB_COUNT);
+        const int t = binding_index(what);
         if (t < 0 || (t >= FB_AB && !bind_combos_enabled())) continue;
         if (!strcmp(dev, "key")) {
             int vk = key_from_name(val);
@@ -603,6 +628,7 @@ static void load(Bindings* b, const char* path) {
 
     // Files from earlier versions (no scheme line).
     for (int pl = 0; pl < 2; pl++) {
+        if (bind_combos_enabled()) resolve_pad_shortcuts(b->custom[pl]);
         // Select and Other did not exist once: their keys follow the L and R keys, so the keyboard works as it did.
         if (!seen_key[pl][FB_SELECT]) b->key[pl][FB_SELECT] = b->key[pl][FB_B1];
         if (!seen_key[pl][FB_OTHER]) b->key[pl][FB_OTHER] = b->key[pl][FB_B2];
@@ -652,7 +678,7 @@ static void save(const Bindings* b, const char* path) {
                "# %s controls (also editable in the in-game menu: Controls).\n"
                "# Keys: A-Z 0-9 up down left right space enter shift ctrl alt num0-num9 f1 ... or vkXX (hex), or none\n"
                "# Controller buttons: A B X Y LB RB LT RT START BACK LS RS DUP DDOWN DLEFT DRIGHT EX1-EX6 NONE;\n"
-               "#   several can share one control: p1_b1_pad = A RB. A key or button can be on several controls.\n"
+               "#   several can share one control: p1_b1_pad = A RS.\n"
                "#   Other controllers use the Xbox names by position: A = bottom face button (PlayStation Cross,\n"
                "#   Switch B, button 1 on others), B right, X left, Y top; EX1-EX6 = buttons 13-18 (PS, Home, ...).\n"
                "# up down left right: the arcade stick. b1 b2 b3 b4: the arcade's buttons A B C D.\n"
@@ -669,6 +695,9 @@ static void save(const Bindings* b, const char* path) {
                "# scheme: modern, classic, buttons or custom. The _pad and _stick lines are the custom layout.\n"
                "# left_stick / right_stick, in a fight: moves (steps left and right), attacks, or off.\n"
                "# Fixed: Esc / Tab menu, F2 Test, Shift+9 Service, F11 or Alt+Enter full screen.\n\n");
+    if (bind_combos_enabled())
+        fprintf(f, "# ab, cd, bc, abc press the corresponding arcade buttons together.\n"
+                   "# A pad button assigned to a shortcut cannot also trigger another attack.\n\n");
     for (int pl = 0; pl < 2; pl++) {
         fprintf(f, "p%d_scheme = %s\n", pl + 1, std_controls() ? (b->scheme[pl] == SCHEME_CUSTOM ? "custom" : "standard")
                                                         : k_scheme_names[b->scheme[pl] % SCHEME_COUNT]);
@@ -724,6 +753,12 @@ int bind_toggle_pad(int action, int src) {
     if (!(layout(pl).pad[t] & bit) && pad_list(layout(pl).pad[t], list) >= MAX_PAD_PER) return -1;
     uint32_t* row = editable(pl).pad;
     const int r = row[t] & bit ? 0 : 1;
+    if (r && bind_combos_enabled() && ((t >= FB_B1 && t <= FB_B4) || t >= FB_AB)) {
+        // Move only this button, for this player, after the capacity check.
+        for (int i = FB_AB; i < FB_COUNT; ++i) row[i] &= ~bit;
+        if (t >= FB_AB)
+            for (int i = FB_B1; i <= FB_B4; ++i) row[i] &= ~bit;
+    }
     row[t] ^= bit;
     bind_save();
     return r;
@@ -801,7 +836,7 @@ static void test_hold(bool* raw, int16_t* lx, int16_t* rx) {
         unsigned f0 = 0, f1 = 0;
         char name[16] = {0};
         if (sscanf(p, "%u-%u:%15[a-z0-9+-]", &f0, &f1, name) == 3 && frame >= f0 && frame < f1) {
-            for (int i = 0; i < FB_COUNT; i++) if (!strcmp(name, k_fb_names[i])) raw[i] = true;
+            if (int i = binding_index(name); i >= 0) raw[i] = true;
             if (!strcmp(name, "lsx-")) *lx = -32767;
             if (!strcmp(name, "lsx+")) *lx = 32767;
             if (!strcmp(name, "rsx-")) *rx = -32767;
@@ -851,14 +886,15 @@ void fe_read_host(bool p[2][10], bool* service, bool* test) {
             pad_bits(layout(pl), pad ? held_sources(pad) : 0, sx, sy, fight, raw[pl]);
         }
         if (std_controls()) {
-            // Expand after combining devices. X/Y mean arcade C/D, even on a remapped pad.
+            // Apply shortcuts to the same logical buttons as individual bindings.
+            // No physical pad or keyboard codes are involved after this point.
             for (int pl = 0; pl < 2; pl++) {
-                const auto& r = raw[pl];
+                auto& r = raw[pl];
+                if (r[FB_AB])  r[FB_B1] = r[FB_B2] = true;
+                if (r[FB_CD])  r[FB_B3] = r[FB_B4] = true;
+                if (r[FB_BC])  r[FB_B2] = r[FB_B3] = true;
+                if (r[FB_ABC]) r[FB_B1] = r[FB_B2] = r[FB_B3] = true;
                 for (int i = 0; i < FB_ARCADE; i++) p[pl][i] = r[i];
-                p[pl][FB_B1] |= r[FB_AB] || r[FB_ABX];
-                p[pl][FB_B2] |= r[FB_AB] || r[FB_BX] || r[FB_ABX];
-                p[pl][FB_B3] |= r[FB_XY] || r[FB_BX] || r[FB_ABX];
-                p[pl][FB_B4] |= r[FB_XY];
             }
         } else
         // Buriki One's L and R buttons: in a fight they are the two step controls (Guard holds both), and on

@@ -22,34 +22,69 @@ static bool create(){
     if(FAILED(g_dev->CreateTexture2D(&t,nullptr,&mask)))return false;
     return SUCCEEDED(g_dev->CreateShaderResourceView(mask,nullptr,&shadowView));
 }
+struct Bounds {
+    int left=side,top=side,right=0,bottom=0;
+    bool empty() const {return left>=right || top>=bottom;}
+    void include(const Bounds& b){
+        if(b.empty())return;
+        left=std::min(left,b.left);top=std::min(top,b.top);
+        right=std::max(right,b.right);bottom=std::max(bottom,b.bottom);
+    }
+};
+struct Shadow {
+    float u,v,amp,su,sv;
+    Bounds bounds;
+};
+static Shadow project(const grove::Pose& p,const grove::Origin& a){
+    const float h=std::max(0.f,p.y-a.y);
+    if(h>78)return {};
+    const float x=p.x+grove::cx(int(p.cell)),z=p.z+grove::cz(int(p.cell));
+    const float u=(z+1620+2+.38f*h)*(side/4260.f)-.5f;
+    const float v=(x+1620+1+.17f*h)*(side/3240.f)-.5f;
+    const float r=.86f*a.r+.215f*h,ru=r*(side/4260.f),rv=r*(side/3240.f);
+    return {u,v,200.f*(1-h/78.f)/(1+h*.068f),1/(ru*ru),1/(rv*rv),
+            {std::max(0,int(u-ru)),std::max(0,int(v-rv)),
+             std::min(side,int(u+ru)+1),std::min(side,int(v+rv)+1)}};
+}
 static void update(){
     if(uploaded==grove::revision)return;
     g_ctx->UpdateSubresource(transforms,0,nullptr,grove::poses,0,0);
-    // Re-project contact shadows into ground coordinates. A leaf losing
-    // contact softens and fades its shadow. There is no baked duplicate.
+    // Compare to the last upload, including across skipped presentations.
+    // A moving leaf invalidates both its old and its new contact shadow.
+    static Shadow shadows[grove::size]{};
+    static grove::Pose previous[grove::size]{};
     static unsigned char data[side][side];
-    memset(data,0,sizeof(data));
-    for(unsigned i=0;i<grove::size;i++){
-        auto& p=grove::poses[i];
-        const auto& a=grove::origin[i];
-        const float h=std::max(0.f,p.y-a.y);
-        if(h>78)continue;
-        const float x=p.x+grove::cx(int(p.cell)),z=p.z+grove::cz(int(p.cell));
-        float u=(z+1620+2+.38f*h)*(side/4260.f)-.5f;
-        float v=(x+1620+1+.17f*h)*(side/3240.f)-.5f;
-        float r=.86f*a.r+.215f*h,ru=r*(side/4260.f),rv=r*(side/3240.f);
-        float amp=200.f*(1-h/78.f)/(1+h*.068f);
-        float su=1/(ru*ru),sv=1/(rv*rv);
-        const int right=std::min(side-1,int(u+ru)),bottom=std::min(side-1,int(v+rv));
-        for(int y=std::max(0,int(v-rv));y<=bottom;++y){
-            const float row=1-(v-y)*(v-y)*sv;
-            for(int j=std::max(0,int(u-ru));j<=right;++j){
-                float k=row-(u-j)*(u-j)*su;
-                if(k>0)data[y][j]=static_cast<unsigned char>(std::min(201.f,data[y][j]+amp*k*k));
+    const bool reset=uploaded==~0u;
+    Bounds dirty;
+    if(reset)dirty={0,0,side,side};
+    for(unsigned i=0;i<grove::size;++i){
+        const auto& p=grove::poses[i];
+        auto& old=previous[i];
+        if(!reset && old.x==p.x && old.y==p.y && old.z==p.z && old.cell==p.cell)continue;
+        dirty.include(shadows[i].bounds);
+        shadows[i]=project(p,grove::origin[i]);
+        dirty.include(shadows[i].bounds);
+        old=p;
+    }
+    if(!dirty.empty()){
+        for(int y=dirty.top;y<dirty.bottom;++y)
+            memset(data[y]+dirty.left,0,dirty.right-dirty.left);
+        // Rebuild overlaps in the original order so per-leaf rounding is identical.
+        for(const auto& s:shadows){
+            const int l=std::max(dirty.left,s.bounds.left),r=std::min(dirty.right,s.bounds.right);
+            if(l>=r)continue;
+            const int bottom=std::min(dirty.bottom,s.bounds.bottom);
+            for(int y=std::max(dirty.top,s.bounds.top);y<bottom;++y){
+                const float row=1-(s.v-y)*(s.v-y)*s.sv;
+                for(int j=l;j<r;++j){
+                    const float k=row-(s.u-j)*(s.u-j)*s.su;
+                    if(k>0)data[y][j]=static_cast<unsigned char>(std::min(201.f,data[y][j]+s.amp*k*k));
+                }
             }
         }
+        const D3D11_BOX box{UINT(dirty.left),UINT(dirty.top),0,UINT(dirty.right),UINT(dirty.bottom),1};
+        g_ctx->UpdateSubresource(mask,0,&box,&data[dirty.top][dirty.left],side,0);
     }
-    g_ctx->UpdateSubresource(mask,0,nullptr,data,side,0);
     uploaded=grove::revision;
 }
 }

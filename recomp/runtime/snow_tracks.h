@@ -45,7 +45,15 @@ static void bind(){
         if(FAILED(g_dev->CreateShaderResourceView(tex,nullptr,&srv))){clear();return;}
     }
     if(sent!=snowbank::revision){
-        g_ctx->UpdateSubresource(tex,0,nullptr,snowbank::marks,2*snowbank::side,0);
+        const auto r=snowbank::changes;
+        constexpr UINT pitch=sizeof(snowbank::Track)*snowbank::side;
+        if(sent==~0u || r.left>=r.right || r.top>=r.bottom){
+            g_ctx->UpdateSubresource(tex,0,nullptr,snowbank::marks,pitch,0);
+        }else{
+            const D3D11_BOX box{UINT(r.left),UINT(r.top),0,UINT(r.right),UINT(r.bottom),1};
+            g_ctx->UpdateSubresource(tex,0,&box,snowbank::marks+r.top*snowbank::side+r.left,pitch,0);
+        }
+        snowbank::changes={};
         sent=snowbank::revision;
     }
     g_ctx->VSSetShaderResources(12,1,&srv);

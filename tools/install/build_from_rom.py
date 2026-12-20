@@ -289,6 +289,11 @@ def compile_all(game, build, gen, hdr, clangxx, jobs, p0, p1, title):
             say(f"Embedded stage shader ({stage_shader.build(rt, hdr)} bytes)")
         except (ImportError, OSError, RuntimeError, IndexError) as err:
             say(f"Using runtime shader compiler: {err}")
+        try:
+            import stage_shader
+            say(f"Embedded {stage_shader.build_actors(rt, hdr)} character shaders")
+        except (ImportError, OSError, RuntimeError, IndexError, ValueError) as err:
+            say(f"Using runtime character shader compiler: {err}")
     inc = ["-I", rt, "-I", hdr, "-I", gen]
     tasks = []
     for f in sorted(os.listdir(gen)):

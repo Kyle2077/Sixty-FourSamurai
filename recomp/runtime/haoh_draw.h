@@ -104,7 +104,23 @@ void beginFrame(bool requested){
     cel=celVB && celIB;
 }
 const Library& active(){return cel?celLibrary():library();}
-void draw(const HdTri& t,const HdTri* upper){
+// Local to one main or shadow pass. Consecutive pieces of the same actor
+// only need new pose constants and index ranges, even in a mirror match.
+struct Bindings {
+    int actor=-1;
+    void restore(){
+        if(actor<0)return;
+        ID3D11ShaderResourceView* none[2]={};
+        g_ctx->PSSetShaderResources(8,2,none);
+        g_ctx->IASetIndexBuffer(nullptr,DXGI_FORMAT_R32_UINT,0);
+        UINT stride=sizeof(GpuVert),off=0;
+        g_ctx->IASetInputLayout(g_il3d);
+        g_ctx->IASetVertexBuffers(0,1,&g_vb,&stride,&off);
+        g_ctx->VSSetShader(g_vs3d,nullptr,0);g_ctx->PSSetShader(g_ps3d,nullptr,0);
+        actor=-1;
+    }
+};
+void draw(const HdTri& t,const HdTri* upper,Bindings& bindings){
     const Mesh mesh=active().find(t.palOffset);if(!mesh.n)return;
     float pose[36]{};memcpy(pose,t.v,21*sizeof(float));
     pose[22]=float(t.palOffset&4095u);pose[23]=cel?1.f:0.f;
@@ -113,18 +129,16 @@ void draw(const HdTri& t,const HdTri* upper){
         memcpy(pose+24,upper->v,12*sizeof(float));pose[21]=1;
     }
     g_ctx->UpdateSubresource(cb,0,nullptr,pose,0,0);
-    g_ctx->VSSetConstantBuffers(3,1,&cb);g_ctx->PSSetConstantBuffers(3,1,&cb);
-    g_ctx->IASetInputLayout(layout);
-    UINT stride=sizeof(Vertex),off=0;
-    auto* vertex=cel?celVB:vb;
-    g_ctx->IASetVertexBuffers(0,1,&vertex,&stride,&off);
-    g_ctx->IASetIndexBuffer(cel?celIB:ib,DXGI_FORMAT_R32_UINT,0);
-    g_ctx->VSSetShader(vs,nullptr,0);g_ctx->PSSetShader(ps,nullptr,0);
+    if(bindings.actor!=0){
+        bindings.actor=0;
+        g_ctx->VSSetConstantBuffers(3,1,&cb);g_ctx->PSSetConstantBuffers(3,1,&cb);
+        g_ctx->IASetInputLayout(layout);
+        UINT stride=sizeof(Vertex),off=0;
+        auto* vertex=cel?celVB:vb;
+        g_ctx->IASetVertexBuffers(0,1,&vertex,&stride,&off);
+        g_ctx->IASetIndexBuffer(cel?celIB:ib,DXGI_FORMAT_R32_UINT,0);
+        g_ctx->VSSetShader(vs,nullptr,0);g_ctx->PSSetShader(ps,nullptr,0);
+    }
     g_ctx->DrawIndexed(mesh.n,mesh.start,0);
-    g_ctx->IASetIndexBuffer(nullptr,DXGI_FORMAT_R32_UINT,0);
-    stride=sizeof(GpuVert);
-    g_ctx->IASetInputLayout(g_il3d);
-    g_ctx->IASetVertexBuffers(0,1,&g_vb,&stride,&off);
-    g_ctx->VSSetShader(g_vs3d,nullptr,0);g_ctx->PSSetShader(g_ps3d,nullptr,0);
 }
 } // namespace haoh

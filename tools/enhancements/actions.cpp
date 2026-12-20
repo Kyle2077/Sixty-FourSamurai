@@ -50,9 +50,16 @@ static bool gameExe(const wstring& f){
  return b.find(std::string("Samurai Shodown 64\0",19))!=std::string::npos && b.find("--no-nvram")!=std::string::npos && b.find("sams64")!=std::string::npos;
 }
 static bool idle(const wstring& f){
- HANDLE h=CreateFileW(f.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,NULL,OPEN_EXISTING,0,NULL);
- if(h==INVALID_HANDLE_VALUE)return false;
- CloseHandle(h);return true;
+ // Scanning a just-installed file may hold a transient sharing lock.
+ // Fail immediately on access denied and keep the exclusive-use check.
+ const auto deadline=GetTickCount64()+2500;
+ for(;;){
+  HANDLE h=CreateFileW(f.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,NULL,OPEN_EXISTING,0,NULL);
+  if(h!=INVALID_HANDLE_VALUE){CloseHandle(h);return true;}
+  DWORD err=GetLastError();
+  if((err!=ERROR_SHARING_VIOLATION && err!=ERROR_LOCK_VIOLATION) || GetTickCount64()>=deadline)return false;
+  Sleep(100);
+ }
 }
 static const wchar_t* check(wstring p,bool installed){
  if(p.empty())return L"请选择本机有效的游戏文件夹，路径请勿过长。";
@@ -63,18 +70,34 @@ static const wchar_t* check(wstring p,bool installed){
  if(!installed)for(auto k:files)if(exists(p+k)&&(!normal(p+k)||!idle(p+k)))return L"目标文件只读或正被使用。请关闭游戏并检查目录权限。";
  return nullptr;
 }
+// Only upgrade the registered directory. An unrelated backup must
+// never authorize the removal of an installation in a different folder.
+static const wchar_t* validateTarget(MSIHANDLE m){
+ auto p=dir(m);
+ if(!prop(m,L"Installed").empty())return check(p,true);
+ if(prop(m,L"WIX_UPGRADE_DETECTED").empty())return check(p,false);
+ auto previous=prop(m,L"PREVIOUSDIR");
+ if(!previous.empty() && previous.back()!=L'\\')previous+=L'\\';
+ if(previous.empty() || _wcsicmp(p.c_str(),previous.c_str())!=0)
+  return L"请在已安装增强包的原目录升级。若要换目录，请先卸载旧版增强包。";
+ if(auto msg=check(p,true))return msg;
+ if(!normal(p+sub+L"created.flag"))return L"原版程序的备份标记缺失，请先检查原安装。";
+ if(exists(p+cfg) && (!normal(p+cfg) || !idle(p+cfg)))return L"请确认设置文件可写并关闭游戏。";
+ for(auto k:files)if(exists(p+k)&&(!normal(p+k)||!idle(p+k)))return L"目标文件只读或正被使用，请关闭游戏并检查目录权限。";
+ return nullptr;
+}
 #define CA(x) extern "C" __declspec(dllexport) UINT __stdcall x(MSIHANDLE m)
 CA(ValidateUI){
  auto path=prop(m,L"GAMEPATH");
  if(!path.empty() && path.back()!=L'\\')path+=L'\\';
  const wchar_t* msg=path.empty()?L"请先选择游戏目录。":nullptr;
  if(!msg && MsiSetTargetPathW(m,L"INSTALLFOLDER",path.c_str())!=ERROR_SUCCESS)msg=L"无效的游戏目录。";
- if(!msg)msg=check(dir(m),false);
+ if(!msg)msg=validateTarget(m);
  MsiSetPropertyW(m,L"PATHERROR",msg?msg:L"");
  return ERROR_SUCCESS;
 }
 CA(CheckTarget){
- auto msg=check(dir(m),!prop(m,L"Installed").empty());
+ auto msg=validateTarget(m);
  return msg?fail(m,msg):ERROR_SUCCESS;
 }
 static bool restoreFiles(const wstring& p,bool rollback){

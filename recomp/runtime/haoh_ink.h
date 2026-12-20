@@ -1,6 +1,13 @@
 R"INK(
 Texture2D<float4> heroMask:register(t5);
+Texture2D<float> inkTiles:register(t10);
 float3 inked(float3 rgb,float2 at){
+    // Use the same scrolled UV and clamped border as the nine mask taps.
+    // Include adjacent tiles so the line outside the silhouette survives.
+    [branch] if(inkGrid.x>0){
+        float4 nearby=inkTiles.GatherRed(sp,saturate(at)*inkGrid.xy);
+        [branch] if(!any(nearby>0))return rgb;
+    }
     float4 p=heroMask.SampleLevel(sp,at,0);
     float3 g=p.xyz/max(.001,p.w);
     bool face=abs(g.z*255.-195.)<.65;

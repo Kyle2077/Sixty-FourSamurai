@@ -65,7 +65,8 @@ void prepare(Consts& c,int rw,int rh) {
 void append(std::vector<GpuVert>& v,const std::vector<plane::Vertex>& src){
     for(auto& a:src) v.push_back({a.x,a.y,a.z,1,a.u,a.v,0,0,0,0,0,0,0,a.tex,0,0});
 }
-void render(const HdTri* tris,size_t n,const Consts& params,const D3D11_VIEWPORT& vp,UINT count,bool hd){
+void render(const std::vector<const HdTri*>& actors,const Consts& params,const D3D11_VIEWPORT& vp,
+            UINT first,UINT count,bool hd){
     Consts c=params;c.casting=1;
     g_ctx->UpdateSubresource(passCB,0,nullptr,&c,0,0);
     g_ctx->VSSetConstantBuffers(0,1,&passCB);g_ctx->PSSetConstantBuffers(0,1,&passCB);
@@ -77,12 +78,14 @@ void render(const HdTri* tris,size_t n,const Consts& params,const D3D11_VIEWPORT
     D3D11_VIEWPORT v={0,0,float(W),float(H),0,1};
     D3D11_RECT clip={0,0,W,H};
     g_ctx->RSSetViewports(1,&v);g_ctx->RSSetScissorRects(1,&clip);
-    g_ctx->Draw(count,UINT(n*3));
+    if(count)g_ctx->Draw(count,first);
     if(hd){
+        haoh::Bindings bindings;
         const HdTri* prev=nullptr;
-        for(size_t j=0;j<n;j++)if(tris[j].texIndex==0xff){
-            cast::draw(tris[j],prev,true);prev=tris+j;
+        for(const auto* t:actors){
+            cast::draw(*t,prev,true,bindings);prev=t;
         }
+        bindings.restore();
     }
     g_ctx->OMSetRenderTargets(1,&g_rtv_ms,g_dsv_ms);
     g_ctx->RSSetViewports(1,&vp);

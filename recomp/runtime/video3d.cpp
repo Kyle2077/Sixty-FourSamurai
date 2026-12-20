@@ -198,9 +198,18 @@ int frustum_clip(const ClipVert* v, int n, ClipVert* out, int axis, int sign) {
 }
 
 int frustum_clip_all(ClipVert* v, int n) {
+    // Fully visible faces pass all seven planes unchanged, including
+    // vertices exactly on a plane. Keep the original clipper for crossings.
+    if (n == 3) {
+        auto inside = [](const ClipVert& p) {
+            return p.w >= .000001f && fabsf(p.x) <= p.w &&
+                   fabsf(p.y) <= p.w && fabsf(p.z) <= p.w;
+        };
+        if (inside(v[0]) && inside(v[1]) && inside(v[2])) return n;
+    }
     n = frustum_clip_w(v, n, v);
-    for (int axis = 0; axis < 3; axis++)
-        for (int sign = 0; sign < 2; sign++) n = frustum_clip(v, n, v, axis, sign);
+    for (int axis = 0; axis < 3 && n; axis++)
+        for (int sign = 0; sign < 2 && n; sign++) n = frustum_clip(v, n, v, axis, sign);
     return n;
 }
 
@@ -320,6 +329,16 @@ inline bool probe_hit(s32 scanline, int x) {
     return p.y == scanline;
 }
 
+// ROM page periods are powers of two. Truncating the quotient preserves
+// fmod's sign for negative UVs and the fractional part before the page offset.
+static inline float page_remainder(float x, u16 period){
+    if (period && !(period & (period-1)) && fabsf(x)<2147483648.f) {
+        const int whole = int(x);
+        const int base = std::abs(whole) & -int(period);
+        return x < 0 ? x + float(base) : x - float(base);
+    }
+    return fmodf(x,float(period));
+}
 void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* start, const float* dpdx, const RenderData& rd) {
     if (scanline > 511 || scanline < 0) return;
     TexLogEntry* tl = g_texlog_on ? &texlog_entry(rd) : nullptr;
@@ -353,8 +372,8 @@ void render_texture_scanline(s32 scanline, s32 startx, s32 stopx, const float* s
             textureS += (rd.texscrolly & 0x3fff) >> 5;
             textureT += (rd.texscrollx & 0x3fff) >> 5;
             if (textPageSub & 2) {
-                textureT = fmodf(textureT, (float)rd.tex_mask_x); textureT += 8.0f * texPageHorizOffset;
-                textureS = fmodf(textureS, (float)rd.tex_mask_y); textureS += 8.0f * texPageVertOffset;
+                textureT = page_remainder(textureT, rd.tex_mask_x); textureT += 8.0f * texPageHorizOffset;
+                textureS = page_remainder(textureS, rd.tex_mask_y); textureS += 8.0f * texPageVertOffset;
             }
             int ti = (int)textureT & 1023, si = (int)textureS & 1023;
             if (tl) tl->bits[(si * 1024 + ti) >> 3] |= (u8)(1 << (ti & 7));
@@ -530,16 +549,20 @@ static void hd_material(HdTri& t, const polygon* p) {
 }
 
 // The same clipping, perspective divide and viewport apply to live and frozen meshes.
-static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float offy) {
-    ClipVert hv[10];
-    for (int m = 0; m < n; m++) { hv[m] = in[m]; hv[m].x *= 1.0f / HD_WIDE_CLIP; }
-    const int hn = frustum_clip_all(hv, n);
+static void project_clipped_hd(HdVert* out, const ClipVert* hv, int hn, float offx, float offy) {
     for (int m = 0; m < hn; m++) {
         const float w = hv[m].w;
         out[m] = {(hv[m].x * HD_WIDE_CLIP / w + 1.0f) * (512.0f / 2.0f) + offx,
                   512.0f - (hv[m].y / w + 1.0f) * (512.0f / 2.0f) + offy,
                   (hv[m].z / w + 1.0f) * 0.5f, w, hv[m].p[0], hv[m].p[1], hv[m].p[3], hv[m].p[4], hv[m].p[5], hv[m].p[6], hv[m].p[7], hv[m].p[2]};
     }
+}
+
+static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float offy) {
+    ClipVert hv[10];
+    for (int m = 0; m < n; m++) { hv[m] = in[m]; hv[m].x *= 1.0f / HD_WIDE_CLIP; }
+    const int hn = frustum_clip_all(hv, n);
+    project_clipped_hd(out, hv, hn, offx, offy);
     return hn;
 }
 
@@ -552,15 +575,16 @@ static int project_hd(HdVert* out, const ClipVert* in, int n, float offx, float 
 
 // Record a polygon (as a fan) for the high-resolution renderer: its wide-clipped copy, with the
 // same order and clip rectangle as the software rasteriser uses.
-void record_hd(const polygon* p) {
-    if (p->hdn < 3 || g_hd_tris.size() > 200000) return;
+void record_hd(const polygon* p, std::vector<HdTri>& output) {
+    if (p->hdn < 3 || output.size() > 200000) return;
+    HdTri t{};
+    hd_material(t,p);
+    t.clip_l = (int16_t)g_view_left; t.clip_t = (int16_t)g_view_top;
+    t.clip_r = (int16_t)g_view_right; t.clip_b = (int16_t)g_view_bottom;
+    t.v[0] = p->hd[0];
     for (int j = 1; j < p->hdn - 1; j++) {
-        HdTri t{};
-        t.v[0] = p->hd[0]; t.v[1] = p->hd[j]; t.v[2] = p->hd[j + 1];
-        hd_material(t,p);
-        t.clip_l = (int16_t)g_view_left; t.clip_t = (int16_t)g_view_top;
-        t.clip_r = (int16_t)g_view_right; t.clip_b = (int16_t)g_view_bottom;
-        g_hd_tris.push_back(t);
+        t.v[1] = p->hd[j]; t.v[2] = p->hd[j + 1];
+        output.push_back(t);
     }
 }
 
@@ -571,7 +595,7 @@ void drawShaded(polygon* p) {
         else { g_stats3d.textured++; g_stats3d.by_page[p->texIndex & 15]++; g_stats3d.tex4 += p->tex4bpp; }
     }
     if(p->effect_alpha)arc_active=true;
-    record_hd(p);
+    record_hd(p,g_hd_tris);
     RenderData rd{p->tex4bpp, p->texIndex, p->texPageSmall, p->palOffset, p->colorIndex, p->blend,
                   p->texscrollx, p->texscrolly, p->tex_mask_x, p->tex_mask_y, p->arc, p->effect_alpha, p->cardOwner};
     if (p->flatShade) {
@@ -899,11 +923,16 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
     const bool innRoad=mount==Mount::Native && sun::wood() && !netplay_active() && hw_read8(0x8006a30du)==12;
     const bool capture=mount==Mount::Native && (sun::enabled() || sun::airOn() || (sun::environment() && hw_read8(0x8006a30du)==14) || innRoad || mapleTrial || snowTrial) && !netplay_active() &&
         (!g_video_cfg.headless || dumpHD) && g_settings.enhanced && !savestate_skip_video();
+    // All effect collectors for this packet use the same unmodified view.
+    float effectMatrix[16];
+    bool ready=false;
+    auto effectView=[&]() -> const float* {
+        if(!(m_dl_upload&0x400)) return objectMatrix;
+        if(!ready) { matmul4(effectMatrix,m_cameraMatrix,objectMatrix); ready=true; }
+        return effectMatrix;
+    };
     if(capture && (blob || scenery)){
-        float mv[16];
-        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
-        else memcpy(mv,objectMatrix,sizeof(mv));
-        plane::current.block(blob,scenery,mv,m_projectionMatrix,g_view_offx,g_view_offy);
+        plane::current.block(blob,scenery,effectView(),m_projectionMatrix,g_view_offx,g_view_offy);
         if(half.draw)plane::half.block(blob,scenery,half.mv,m_projectionMatrix,g_view_offx,g_view_offy);
     }
     const unsigned roomStage=scenery && mount==Mount::Native && sun::wood() && !netplay_active()
@@ -920,10 +949,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 f.p[0]=p[0];f.p[1]=p[5];f.p[2]=p[8]-g_view_offx/256;f.p[3]=p[9]+g_view_offy/256;
                 f.depth[0]=p[10];f.depth[1]=p[14];
             };
-            float mv[16];
-            if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
-            else memcpy(mv,objectMatrix,sizeof(mv));
-            keep(hemp::current,mv);
+            keep(hemp::current,effectView());
             if(half.draw)keep(hemp::half,half.mv);
         }
     }
@@ -938,10 +964,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             f.depth[0]=p[10];f.depth[1]=p[14];f.depth[2]=1;
             f.center[0]=iceX;f.center[2]=iceZ;f.center[3]=iceX*iceX+iceZ*iceZ;
         };
-        float mv[16];
-        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
-        else memcpy(mv,objectMatrix,sizeof(mv));
-        winterView(snowbank::current,mv);
+        winterView(snowbank::current,effectView());
         if(half.draw)winterView(snowbank::half,half.mv);
     }
     const int treeCell=roomStage==2?grove::slot(threeDOffset):-1;
@@ -971,10 +994,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 f.center[0]=grove::cx(treeCell);f.center[2]=grove::cz(treeCell);
             }
         };
-        float mv[16];
-        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
-        else memcpy(mv,objectMatrix,sizeof(mv));
-        storeView(grove::current,mv);
+        storeView(grove::current,effectView());
         if(half.draw)storeView(grove::half,half.mv);
     }
     // The two winter LODs share all eight autumn root lines, rotated 180 degrees.
@@ -988,35 +1008,34 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
     const bool plant=(strip>=0 && (stage==2 || (stage==15 && frost))) ||
         (court>=0 && (stage==0 || stage==3));
     if(plant){
-        float mv[16];
-        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
-        else memcpy(mv,objectMatrix,sizeof(mv));
-        sedge::plant(court,strip,mv,half,spring,frost);
+        sedge::plant(court,strip,effectView(),half,spring,frost);
     }
     const bool fogBridge=mount==Mount::Native && sun::environment() && !netplay_active() &&
         g_settings.enhanced && mist::mode() && hw_read8(0x8006a30du)==14 && !savestate_skip_video();
     if(fogBridge && plank>=0){
-        float mv[16];
-        if(m_dl_upload&0x400)matmul4(mv,m_cameraMatrix,objectMatrix);
-        else memcpy(mv,objectMatrix,sizeof(mv));
-        mist::current.set(mv,plank,m_projectionMatrix,g_view_offx,g_view_offy);
+        mist::current.set(effectView(),plank,m_projectionMatrix,g_view_offx,g_view_offy);
         if(half.draw)mist::half.set(half.mv,plank,m_projectionMatrix,g_view_offx,g_view_offy);
     }
     if((innRoad || mapleTrial || snowTrial || fogBridge) && threeDOffset>=0x130ba0 && threeDOffset<=0x13221a){
-        float m[16];
-        if(m_dl_upload&0x400)matmul4(m,m_cameraMatrix,objectMatrix);
-        else memcpy(m,objectMatrix,sizeof(m));
-        shadow_steps::capture(threeDOffset,packet[1],m);
+        shadow_steps::capture(threeDOffset,packet[1],effectView());
     }
     if(innRoad && scenery && ((threeDOffset>=0x2ba2a0 && threeDOffset<=0x2ba309) ||
                               (threeDOffset>=0x2ba054 && threeDOffset<=0x2ba1f1))){
-        float m[16];
-        if(m_dl_upload&0x400)matmul4(m,m_cameraMatrix,objectMatrix);
-        else memcpy(m,objectMatrix,sizeof(m));
-        soil::capture(threeDOffset,m,half,m_projectionMatrix,g_view_offx,g_view_offy);
+        soil::capture(threeDOffset,effectView(),half,m_projectionMatrix,g_view_offx,g_view_offy);
     }
     const bool hdHero=mount==Mount::Native && haoh_pose::push(threeDOffset,packet[1],objectMatrix,half);
-    polygon lastPoly;
+    // The packet fixes the model and camera for all four face lists.
+    setIdentity(m_modelViewMatrix);
+    if (m_dl_upload & 0x400) matmul4(m_modelViewMatrix, m_modelViewMatrix, m_cameraMatrix);
+    matmul4(m_modelViewMatrix, m_modelViewMatrix, objectMatrix);
+    // Identical unlit, two-sided views have the same HD clip fan. Keep the
+    // independent cull and lighting paths for every other packet.
+    const bool sameView=half.draw && !memcmp(half.mv,m_modelViewMatrix,sizeof(half.mv));
+    const bool shareProjection=sameView && !(packet[1]&0x18);
+    polyVert last0{},last2{};
+    float lastNormal[4]{};
+    int lastPage=-1;
+    u16 wrapX=0,wrapY=0;
     for (int k = 0; k < 4; k++) {
         if ((uint64_t)address[k] * 3 >= m_vertsrom.size()) { g_bad_geometry++; continue; }
         const u16* chunkOffset = &m_vertsrom[(size_t)address[k] * 3];
@@ -1036,8 +1055,13 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             currentPoly.tex4bpp = (chunkOffset[1] & 0x1000) ? 1 : 0;
             currentPoly.texPageSmall = chunkOffset[2];
             currentPoly.texIndex = chunkOffset[1] & 0x000f;
-            currentPoly.tex_mask_x = 1 << texture_wrapsize(currentPoly.texIndex * 2 + 0);
-            currentPoly.tex_mask_y = 1 << texture_wrapsize(currentPoly.texIndex * 2 + 1);
+            if (currentPoly.texIndex != lastPage) {
+                lastPage = currentPoly.texIndex;
+                wrapX = 1 << texture_wrapsize(lastPage * 2);
+                wrapY = 1 << texture_wrapsize(lastPage * 2 + 1);
+            }
+            currentPoly.tex_mask_x = wrapX;
+            currentPoly.tex_mask_y = wrapY;
             currentPoly.flatShade = !(chunkOffset[1] & 0x8000);
             currentPoly.blend = false;
             currentPoly.palOffset = 0;
@@ -1073,8 +1097,8 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 chunkLength = counter;
                 break;
             case 0x87: case 0x97: case 0xd7: case 0xc7:   // 1 vertex (strip), UVs & normals, face normal
-                currentPoly.vert[1] = lastPoly.vert[0];
-                currentPoly.vert[2] = lastPoly.vert[2];
+                currentPoly.vert[1] = last0;
+                currentPoly.vert[2] = last2;
                 recoverStandardVerts(currentPoly, 0, chunkOffset, counter, packet);
                 for (int c = 0; c < 3; c++) currentPoly.vert[0].normal[c] = uToF(chunkOffset[counter++]);
                 currentPoly.vert[0].normal[3] = 0.0f;
@@ -1083,10 +1107,10 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 chunkLength = counter;
                 break;
             case 0x86: case 0x96: case 0xb6: case 0xc6: case 0xd6:   // 1 vertex (strip), UVs
-                currentPoly.vert[1] = lastPoly.vert[0];
-                currentPoly.vert[2] = lastPoly.vert[2];
+                currentPoly.vert[1] = last0;
+                currentPoly.vert[2] = last2;
                 recoverStandardVerts(currentPoly, 0, chunkOffset, counter, packet);
-                for (int c = 0; c < 4; c++) { currentPoly.vert[0].normal[c] = lastPoly.faceNormal[c]; currentPoly.faceNormal[c] = lastPoly.faceNormal[c]; }
+                for (int c = 0; c < 4; c++) { currentPoly.vert[0].normal[c] = lastNormal[c]; currentPoly.faceNormal[c] = lastNormal[c]; }
                 counter += 3;
                 chunkLength = counter;
                 break;
@@ -1178,7 +1202,10 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             }
             if(plant && strip>=0 && currentPoly.texIndex==0 && currentPoly.palOffset==0x470)
                 currentPoly.surface=8;
-            lastPoly = currentPoly;
+            // Strip continuations use the unmodified endpoints and face normal.
+            last0 = currentPoly.vert[0];
+            last2 = currentPoly.vert[2];
+            std::copy_n(currentPoly.faceNormal,4,lastNormal);
             currentPoly.effect_alpha=effectAlpha;
             currentPoly.cardOwner=mount==Mount::Sweep ? 1+((packet[1]>>8)&1) : 0;
             currentPoly.gekko_side=gekkoSide;
@@ -1207,10 +1234,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             }
 
             if (dump) {
-                float mv[16];
-                setIdentity(mv);
-                if ((m_dl_upload >> 10) & 1) matmul4(mv, mv, m_cameraMatrix);
-                matmul4(mv, mv, objectMatrix);
+                const float* mv=m_modelViewMatrix;
                 char mtl[64];
                 if (currentPoly.flatShade) snprintf(mtl, sizeof mtl, "flat_%03X", (currentPoly.palOffset + currentPoly.colorIndex) & 0x7ff);
                 else snprintf(mtl, sizeof mtl, "tex_%X_pal%03X_%d_sub%04X", currentPoly.texIndex, currentPoly.palOffset & 0x7ff,
@@ -1226,10 +1250,6 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                 fprintf(g_objdump.obj, "f %d/%d %d/%d %d/%d\n", b + 1, b + 1, b + 2, b + 2, b + 3, b + 3);
                 g_objdump.nv += 3;
             }
-
-            setIdentity(m_modelViewMatrix);
-            if ((m_dl_upload >> 10) & 1) matmul4(m_modelViewMatrix, m_modelViewMatrix, m_cameraMatrix);
-            matmul4(m_modelViewMatrix, m_modelViewMatrix, objectMatrix);
 
             if ((packet[1] & 0x0008) && m_lightStrength > 0.0f) {
                 for (int v = 0; v < 3; v++) {
@@ -1262,34 +1282,44 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
             if (echo && !currentPoly.arc) ukyo::capture(*echo, currentPoly, packet[1], m_modelViewMatrix);
             // Collect both sides before the eye-facing cull so swords, limbs and hair
             // can cast a silhouette that differs from the camera-visible outline.
-            if(capture && sun::enabled() && currentPoly.surface==1 && !currentPoly.arc && !currentPoly.effect_alpha && !currentPoly.blend){
-                const auto save=[&](plane::Shot& s,const float* mv){
+            float nativeEye[3][4],midEye[3][4];
+            const bool shadow=capture && sun::enabled() && currentPoly.surface==1 &&
+                              !currentPoly.arc && !currentPoly.effect_alpha && !currentPoly.blend;
+            if(shadow){
+                // The shadow and the HD projection need the same eye coordinates.
+                const auto save=[&](plane::Shot& s,const float* mv,float (*eye)[4]){
                     auto& out=hdHero?s.backup:s.body;
-                    if(out.size()>90000)return;
+                    const bool append=out.size()<=90000;
                     unsigned material=currentPoly.texIndex | (currentPoly.tex4bpp?16u:0u) | (currentPoly.flatShade?32u:0u);
                     for(int j=0;j<3;j++){
                         const auto& a=currentPoly.vert[j];
-                        float eye[4];vecmatmul4(eye,mv,a.worldCoords);
-                        out.push_back({eye[0],eye[1],eye[2],a.texCoords[0],a.texCoords[1],material});
+                        if(mv) vecmatmul4(eye[j],mv,a.worldCoords);
+                        if(append) out.push_back({eye[j][0],eye[j][1],eye[j][2],a.texCoords[0],a.texCoords[1],material});
                     }
                 };
-                save(plane::current,m_modelViewMatrix);
-                if(half.draw)save(plane::half,half.mv);
+                save(plane::current,m_modelViewMatrix,nativeEye);
+                if(sameView) save(plane::half,nullptr,nativeEye);
+                else if(half.draw) save(plane::half,half.mv,midEye);
             }
-            if(half.draw) ss60::project(half,currentPoly,packet[1]);
-            float cullRay[4], cullNorm[4];
-            vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
-            normalize(cullRay);
-            vecmatmul4(cullNorm, m_modelViewMatrix, currentPoly.faceNormal);
-            if (packet[1] & 0x0010) currentPoly.visible = vecDotProduct(cullRay, cullNorm) < 0.0f;
-            vecmatmul4(cullRay, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
-            if (cullRay[2] > 0.0f) currentPoly.visible = false;
+            if(half.draw && !shareProjection)
+                ss60::project(half,currentPoly,packet[1],shadow?(sameView?nativeEye:midEye):nullptr);
+            float* firstEye=nativeEye[0];
+            if(!shadow) vecmatmul4(firstEye, m_modelViewMatrix, currentPoly.vert[0].worldCoords);
+            if (firstEye[2] > 0.0f) currentPoly.visible = false;
+            else if (packet[1] & 0x0010) {
+                float cullRay[4], cullNorm[4];
+                std::copy_n(firstEye,4,cullRay);
+                normalize(cullRay);
+                vecmatmul4(cullNorm, m_modelViewMatrix, currentPoly.faceNormal);
+                currentPoly.visible = vecDotProduct(cullRay, cullNorm) < 0.0f;
+            }
 
             if (currentPoly.visible) {
                 ClipVert clipVerts[10];
                 for (int m = 0; m < currentPoly.n; m++) {
                     float eyeCoords[4];
-                    vecmatmul4(eyeCoords, m_modelViewMatrix, currentPoly.vert[m].worldCoords);
+                    if (!m || (shadow && m<3)) std::copy_n(nativeEye[m],4,eyeCoords);
+                    else vecmatmul4(eyeCoords, m_modelViewMatrix, currentPoly.vert[m].worldCoords);
                     vecmatmul4(currentPoly.vert[m].clipCoords, m_projectionMatrix, eyeCoords);
                     float norm[4];vecmatmul4(norm,m_modelViewMatrix,currentPoly.vert[m].normal);
                     clipVerts[m] = {currentPoly.vert[m].clipCoords[0], currentPoly.vert[m].clipCoords[1],
@@ -1302,6 +1332,7 @@ void recoverPolygonBlock(const u16* packet, int& numPolys, Mount mount=Mount::Na
                     clipVerts[m].p[7]=(currentPoly.bz+32768.f*pos[0])/(currentPoly.surface==4?1620.f:3240.f);
                 }
                 currentPoly.hdn = project_hd(currentPoly.hd, clipVerts, currentPoly.n, g_view_offx, g_view_offy);
+                if(shareProjection && currentPoly.n==3) record_hd(&currentPoly,ss60::tris);
                 const int num_vertices = frustum_clip_all(clipVerts, currentPoly.n);
                 currentPoly.n = num_vertices;
                 for (int m = 0; m < num_vertices; m++) {
@@ -1477,13 +1508,20 @@ extern "C" void video3d_clear(void) {
 void video3d_live_tri_count(size_t* n) { *n = g_hd_tris.size(); }
 static std::vector<HdTri> g_hd_frame;
 bool video3d_hd_midpoint(void) { return ss60::midpoint(hw_frame_number()); }
-void video3d_hd_snapshot(void) {
+void video3d_hd_snapshot(bool clearAfter) {
     const bool mid=ss60::present();
-    g_hd_frame = mid ? ss60::tris : g_hd_tris;
+    // The midpoint is consumed once. Keep the native list intact until
+    // vblank actually clears it, including on a repeated presentation.
+    if(mid) {
+        g_hd_frame.swap(ss60::tris);
+        ss60::tris.clear();
+        ss60::transferred=true;
+    } else if(clearAfter) g_hd_frame.swap(g_hd_tris);
+    else g_hd_frame=g_hd_tris;
     snowbank::picture=mid?snowbank::half:snowbank::current;
     grove::picture=mid?grove::half:grove::current;
     hemp::picture=mid?hemp::half:hemp::current;
-    plane::snapshot(mid);
+    plane::snapshot(mid,clearAfter);
     fog_capture::snapshot(mid);
     soil::start(mid);
     const unsigned snowID=hw_read8(0x8006a30du);

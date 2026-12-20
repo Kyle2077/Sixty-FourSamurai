@@ -1,9 +1,18 @@
 # SS64 regression checks
 
-Run the repository's build.ps1 first. Live replays use lab/buildLocal. Run tests from the repository root with Python 3. Some comparisons also use Pillow and NumPy.
+For standalone checks without launching either game, set `SS64_TOOLS` to the unpacked toolchain directory. Run these commands from the checkout root.
 
 ```powershell
 ./tests/combos.ps1
+& "$env:SS64_TOOLS\clang\bin\x86_64-w64-mingw32-clang++.exe" -std=c++17 -O2 -static tests/stage_scroll.cpp -o lab/test-stage-scroll.exe
+./lab/test-stage-scroll.exe
+```
+
+## Live game checks
+
+Run the repository's build.ps1 first. Live replays use lab/buildLocal. Run tests from the repository root with Python 3. Some comparisons also use Pillow and NumPy.
+
+```powershell
 ./tests/geometry.ps1
 python tools/interpolation_test.py ./lab/buildLocal/SamuraiShodown64.exe
 python tests/sanren.py live fast p2

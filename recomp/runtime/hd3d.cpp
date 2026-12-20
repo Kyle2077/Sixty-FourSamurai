@@ -17,6 +17,8 @@
 #include "../../preview/water/jet.h"
 #include "../../preview/water/material.h"
 #include <string>
+#include <memory>
+#include <new>
 #include "koyoku_profile.h"
 #include "trail_opacity.h"
 #include "frontend/settings.h"
@@ -56,7 +58,7 @@ ID3D11Texture2D* g_tex_over = nullptr;       ID3D11ShaderResourceView* g_srv_ove
 ID3D11Texture2D* g_rt_ms = nullptr;          ID3D11RenderTargetView* g_rtv_ms = nullptr;
 ID3D11Texture2D* g_ds_ms = nullptr;          ID3D11DepthStencilView* g_dsv_ms = nullptr;
 ID3D11Texture2D* g_rt_res = nullptr;         ID3D11ShaderResourceView* g_srv_res = nullptr;
-int g_rt_w = 0, g_rt_h = 0, g_rt_samples = 0;
+int g_rt_w = 0, g_rt_h = 0, g_rt_samples = 0, g_requested_samples = 0;
 
 ID3D11VertexShader* g_vs3d = nullptr;  ID3D11PixelShader* g_ps3d = nullptr;  ID3D11InputLayout* g_il3d = nullptr;
 ID3D11VertexShader* g_vsfs = nullptr;  ID3D11PixelShader* g_pscomp = nullptr;
@@ -94,6 +96,7 @@ struct Consts {
     float trail_scale, scene, roundIndex, casting;
     float nativeSun[4],floorPlane[4],viewProj[4],lamp[4],invTarget[4],boardAxis[4];
     float haze[4],mistBand[4],glow[4],airDir[4],zone[4];
+    float inkGrid[4];
 };
 
 const char* kShader3D = R"(
@@ -317,6 +320,17 @@ float4 shade(VO i) {
     float fT = T - 0.5, fS = S - 0.5;
     float bT = floor(fT), bS = floor(fS);
     float wT = fT - bT, wS = fS - bS;
+    // Repainted 4bpp surfaces still need all four native cutout taps.
+    // stageCoverage excludes mixed walls, decals, and blended geometry.
+    [branch] if((i.q.y & (1u<<22))!=0u){
+        float coverage=0;
+        [unroll] for(int j=0;j<4;++j){
+            float wt=((j&1)?wT:1.0-wT)*((j>>1)?wS:1.0-wS);
+            if(texel(page,true,(int)(bT+(j&1)),(int)(bS+(j>>1)))!=0u)coverage+=wt;
+        }
+        if(coverage<.5)discard;
+        return float4(0,0,0,1);
+    }
     float4 acc = 0; float cov = 0;
     [unroll] for (int k = 0; k < 4; k++) {
         float tt = bT + (k & 1), ss = bS + (k >> 1);
@@ -403,16 +417,19 @@ float4 ps(VO i,out float4 mask:SV_Target1) : SV_Target0 {
     bool room=i.n.w>10.5;
     if(!room && i.n.w>6.5){
         bool maple=(i.q.x&65535u)==0x470u;
-        float3 leaf=maple?resolve(0x474u).rgb:resolve(0x45bu).rgb*float3(1.,1.23,1.);
-        float3 tip=maple?resolve(0x471u).rgb:resolve(0x45au).rgb*float3(1.36,1.67,1.7);
-        float3 rgb=lerp(leaf*.28,tip,saturate(i.a.x))*i.a.y;
-        if((i.q.x&65535u)==0x47fu){
+        float3 rgb;
+        [branch] if((i.q.x&65535u)==0x47fu){
             float h=saturate(i.a.x);
             float3 blade=lerp(float3(.135,.247,.324),float3(.47,.665,.765),smoothstep(.0,.74,h));
             float3 rime=lerp(float3(.83,.937,1),float3(.99,.99,1),h);
             rgb=lerp(blade*i.a.y,rime*(.74+.26*i.a.y),smoothstep(.49,.98,h));
         }
-        if(maple && boardAxis.w==3)rgb=lerp(float3(.055,.14,.019),float3(.46,.65,.14),saturate(i.a.x))*i.a.y;
+        else if(maple && boardAxis.w==3)rgb=lerp(float3(.055,.14,.019),float3(.46,.65,.14),saturate(i.a.x))*i.a.y;
+        else{
+            float3 leaf=maple?resolve(0x474u).rgb:resolve(0x45bu).rgb*float3(1.,1.23,1.);
+            float3 tip=maple?resolve(0x471u).rgb:resolve(0x45au).rgb*float3(1.36,1.67,1.7);
+            rgb=lerp(leaf*.28,tip,saturate(i.a.x))*i.a.y;
+        }
         if(scene>0)rgb=lightSurface(rgb,float3(0,.98,.19),2,rcp(max(i.pos.w,1e-6)),0);
         if(lamp.w>0)rgb=receive(rgb,i.pos.xy,i.height);
         return inAir(float4(saturate(rgb),1),i.pos,i.height,i.eyeZ,(i.q.y>>20)&3u);
@@ -462,7 +479,7 @@ Texture2D<float4> over4 : register(t4);
 SamplerState sp : register(s0);
 SamplerState sl : register(s1);
 SamplerState slc : register(s2);
-cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float inkOn,inkPad; float4 boardAxis,haze,mistBand,glow,airDir,zone; };
+cbuffer C : register(b0) { float out_w, out_h, xscroll, enable3d; uint palbase, smooth_tex, smooth_2d; float wide; float lay_m, lay_w, mame_blend; uint mode2d; float trail_scale,scene,roundIndex,casting; float4 nativeSun,floorPlane,viewProj,lamp; float2 invTarget; float inkOn,inkPad; float4 boardAxis,haze,mistBand,glow,airDir,zone,inkGrid; };
 )"
 #include "air_shader.h"
 #include "haoh_ink.h"
@@ -598,12 +615,44 @@ float4 ps(float4 pos : SV_Position) : SV_Target {
 typedef HRESULT(WINAPI* D3DCompileFn)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob**, ID3DBlob**);
 D3DCompileFn g_compile = nullptr;
 
+#if __has_include("actor_shaders.inc")
+// Full source comparison also covers the common lighting and vertex code.
+// Stale generated headers must never override edited shaders.
+struct ActorShader {
+    const char *entry, *profile, *source;
+    const unsigned char* data;
+    size_t size;
+};
+#include "actor_shaders.inc"
+static ID3DBlob* embedded_actor(const char* src,const char* entry,const char* target){
+    using CreateBlobFn=HRESULT(WINAPI*)(SIZE_T,ID3DBlob**);
+    static const auto makeBlob=reinterpret_cast<CreateBlobFn>(
+        GetProcAddress(GetModuleHandleA("d3dcompiler_47.dll"),"D3DCreateBlob"));
+    if(!makeBlob)return nullptr;
+    for(const auto& s:actorShaders){
+        if(strcmp(entry,s.entry) || strcmp(target,s.profile) || strcmp(src,s.source))continue;
+        ID3DBlob* blob=nullptr;
+        if(FAILED(makeBlob(s.size,&blob)))return nullptr;
+        memcpy(blob->GetBufferPointer(),s.data,s.size);
+        return blob;
+    }
+    return nullptr;
+}
+#endif
+
 ID3DBlob* compile(const char* src, const char* entry, const char* target) {
     if (!g_compile) {
         HMODULE m = LoadLibraryA("d3dcompiler_47.dll");
         if (m) g_compile = (D3DCompileFn)GetProcAddress(m, "D3DCompile");
         if (!g_compile) { fprintf(stderr, "[hd] d3dcompiler_47.dll not available\n"); return nullptr; }
     }
+#if __has_include("actor_shaders.inc")
+    if(auto* cached=embedded_actor(src,entry,target)){
+        fe_shader_ready();
+        if(std::getenv("SS64_D3_TIMINGS"))fprintf(stderr,"[hd] %s embedded\n",entry);
+        return cached;
+    }
+#endif
     ID3DBlob *code = nullptr, *err = nullptr;
     const auto started=GetTickCount64();
     HRESULT hr = g_compile(src, strlen(src), "hd3d", nullptr, nullptr, entry, target, (!strcmp(entry,"hps") || !strcmp(entry,"cps"))?D3DCOMPILE_OPTIMIZATION_LEVEL1:D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
@@ -633,7 +682,8 @@ bool make_tex(int w, int h, DXGI_FORMAT fmt, bool dynamic, ID3D11Texture2D** tex
 void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
     D3D11_MAPPED_SUBRESOURCE m;
     if (FAILED(g_ctx->Map(tex, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    for (int y = 0; y < rows; y++) memcpy((uint8_t*)m.pData + y * m.RowPitch, (const uint8_t*)data + y * row_bytes, row_bytes);
+    if (m.RowPitch == UINT(row_bytes)) memcpy(m.pData,data,size_t(rows)*row_bytes);
+    else for (int y = 0; y < rows; y++) memcpy((uint8_t*)m.pData + y * m.RowPitch, (const uint8_t*)data + y * row_bytes, row_bytes);
     g_ctx->Unmap(tex, 0);
 }
 
@@ -655,7 +705,99 @@ void upload(ID3D11Texture2D* tex, const void* data, int row_bytes, int rows) {
 #include "rope_draw.h"
 #include "mist_gpu.h"
 #include "maple_front.h"
+// The full HD list retains a 4x-wide view. Cull grass only when all
+// corners are beyond the actual target, with a guard for raster rounding.
+// Its vertex shader uses (x/256-1)/wide and positive w, without animation.
+struct GrassWindow {
+    float left,right;
+    explicit GrassWindow(float wide):left(255.f-256.f*wide),right(257.f+256.f*wide){}
+    bool outside(const HdTri& t) const {
+        const auto* v=t.v;
+        return (v[0].x<left && v[1].x<left && v[2].x<left) ||
+               (v[0].x>right && v[1].x>right && v[2].x>right);
+    }
+};
+
+// The index stream starts lazily at the first intact five-vertex blade.
+// Offsets remain in submitted triangle order, including mixed material runs.
+// A failed allocation or map keeps the ordinary non-indexed path.
+ID3D11Buffer* g_stageIB=nullptr;
+UINT g_stageIBBytes=0;
+struct StageIndices {
+    UINT* data=nullptr;
+    UINT count=0;
+    bool tried=false;
+    void begin(size_t ntri,UINT prefix) {
+        if(tried)return;
+        tried=true;
+        if(ntri>0xffffffffu/(6*sizeof(UINT)))return;
+        const UINT bytes=UINT(ntri*3*sizeof(UINT));
+        if(bytes>g_stageIBBytes){
+            release(g_stageIB);g_stageIBBytes=0;
+            D3D11_BUFFER_DESC desc={bytes*2,D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,D3D11_CPU_ACCESS_WRITE,0,0};
+            if(FAILED(g_dev->CreateBuffer(&desc,nullptr,&g_stageIB)))return;
+            g_stageIBBytes=desc.ByteWidth;
+        }
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if(FAILED(g_ctx->Map(g_stageIB,0,D3D11_MAP_WRITE_DISCARD,0,&map)))return;
+        data=static_cast<UINT*>(map.pData);
+        for(UINT k=0;k<prefix;++k)data[k]=k;
+        count=prefix;
+    }
+    UINT offset(size_t vertices) const {return data?count:UINT(vertices);}
+    void triangle(UINT a,UINT b,UINT c){
+        data[count++]=a;data[count++]=b;data[count++]=c;
+    }
+    void plain(size_t start){
+        if(data)triangle(UINT(start),UINT(start+1),UINT(start+2));
+    }
+    bool finish(){
+        if(!data)return false;
+        g_ctx->Unmap(g_stageIB,0);
+        data=nullptr;
+        return true;
+    }
+};
+
+static bool intactBlade(const HdTri* t) {
+    // Match sedge's 012, 213, 234 topology exactly. A clipped fan or
+    // different palette keeps all of its own corners.
+    return t[1].surface==7 && t[2].surface==7 &&
+        t[0].palOffset==t[1].palOffset && t[0].palOffset==t[2].palOffset &&
+        !memcmp(&t[0].v[2],&t[1].v[0],sizeof(HdVert)) &&
+        !memcmp(&t[0].v[1],&t[1].v[1],sizeof(HdVert)) &&
+        !memcmp(&t[0].v[2],&t[2].v[0],sizeof(HdVert)) &&
+        !memcmp(&t[1].v[2],&t[2].v[1],sizeof(HdVert));
+}
+
+static void packGrass(std::vector<GpuVert>& verts,StageIndices& indices,
+                      const HdTri* tris,size_t ntri,size_t& i,UINT* offsets,const GrassWindow& window){
+    const HdTri& t=tris[i];
+    if(window.outside(t))return;
+    auto emit=[&](const HdVert& v){
+        verts.push_back({v.x,v.y,v.z,v.w>1e-6f?v.w:1e-6f,v.s,v.t,v.light,0,
+                         v.nx,v.ny,v.nz,7.f,t.palOffset,0,0,0});
+    };
+    const UINT base=UINT(verts.size());
+    if(i+2<ntri && intactBlade(&t) && !window.outside(tris[i+1]) && !window.outside(tris[i+2])){
+        indices.begin(ntri,base);
+        if(indices.data){
+            for(const auto& v:t.v)emit(v);
+            emit(tris[i+1].v[2]);emit(tris[i+2].v[2]);
+            indices.triangle(base,base+1,base+2);
+            offsets[++i]=indices.count;
+            indices.triangle(base+2,base+1,base+3);
+            offsets[++i]=indices.count;
+            indices.triangle(base+2,base+3,base+4);
+            return;
+        }
+    }
+    for(const auto& v:t.v)emit(v);
+    indices.plain(base);
+}
+
 void release_all() {
+    release(g_stageIB);g_stageIBBytes=0;
     valley::reset();
     railing::clear();
     garden::clear();
@@ -885,7 +1027,9 @@ bool wide_scene(const HdLayers& L, const HdTri* tris, size_t ntri) {
 }
 
 bool ensure_targets(int w, int h, int samples) {
-    if (w == g_rt_w && h == g_rt_h && samples == g_rt_samples && g_rtv_ms && g_dsv_ms && g_srv_res) return true;
+    // A device falling back to 1x should reuse its targets on the next 4x request.
+    if (w == g_rt_w && h == g_rt_h && samples == g_requested_samples && g_rtv_ms && g_dsv_ms && g_srv_res) return true;
+    g_requested_samples=samples;
     cast::resize();
     celmask::reset();
     release(valley::depthView);
@@ -896,6 +1040,7 @@ bool ensure_targets(int w, int h, int samples) {
     D3D11_TEXTURE2D_DESC d = {};
     d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     d.SampleDesc.Count = samples; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if(samples==1)d.BindFlags|=D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_rt_ms)) || FAILED(g_dev->CreateRenderTargetView(g_rt_ms, nullptr, &g_rtv_ms))) return false;
     // Keep the ordinary D32 path available on devices without an MSAA
     // shader-readable depth surface. The ink mask remains on t5.
@@ -919,9 +1064,30 @@ bool ensure_targets(int w, int h, int samples) {
            FAILED(g_dev->CreateDepthStencilView(g_ds_ms,nullptr,&g_dsv_ms)))return false;
     }
     d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_rt_res)) || FAILED(g_dev->CreateShaderResourceView(g_rt_res, nullptr, &g_srv_res))) return false;
+    if(samples==1){
+        if(FAILED(g_dev->CreateShaderResourceView(g_rt_ms,nullptr,&g_srv_res)))return false;
+    } else if (FAILED(g_dev->CreateTexture2D(&d, nullptr, &g_rt_res)) || FAILED(g_dev->CreateShaderResourceView(g_rt_res, nullptr, &g_srv_res))) return false;
     g_rt_w = w; g_rt_h = h; g_rt_samples = samples;
     return true;
+}
+
+// Only opaque, unwrapped 4bpp charts with no possible palette-zero
+// overflow qualify. All other materials keep the full native color path.
+static bool stageCoverage(const HdTri& t){
+    if(t.flat || t.blend || !t.tex4bpp || t.texPageSmall!=0x4000 || t.texIndex>15)return false;
+    const auto p=t.palOffset;
+    if(!p || p>0x7f0)return false;
+    switch(t.surface){
+    case rooms::Inn: return p==0x470 || p==0x4b0 || p==0x460;
+    case rooms::InnWall: return p==0x450 || p==0x4a0 || p==0x430 || p==0x4f0;
+    case rooms::House:
+    case rooms::Cellar:
+    case rooms::Ship: return true;
+    case rooms::HouseWall: return p==0x4d0 || p==0x4f0;
+    case rooms::Clock: return p==0x450;
+    case 27: return t.texIndex==8 && p==0x610;
+    default: return false;
+    }
 }
 
 bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
@@ -1051,6 +1217,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     haoh::beginFrame(wantCel);
     const bool castCel=cast::begin(wantCel,tris,ntri);
     const bool ink=(haoh::cel || castCel) && celmask::ensure();
+    const bool inkGrid=ink && celmask::prepareGrid(c);
     c.invTarget[2]=ink?1.f:0.f;
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &c, sizeof(c)); g_ctx->Unmap(g_cb, 0); }
@@ -1064,21 +1231,43 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         const bool planted=sun::wood() && L.arena && !netplay_active() && (arenaID==2 || arenaID==15 || surfaceID==5);
         unsigned deckTriangles=0, grassTriangles=0, wallTriangles=0,ropeMask=0,railFaces=0;
         const bool ropeOn=woodBridge && surfaceID==4 && !getenv("SS64_NATIVE_RAIL");
-        std::vector<GpuVert> verts(ntri * 3);
+        // Pack only submitted vertices. Retain original triangle indices for
+        // run boundaries, clip state, marker order and fallback decisions.
+        static std::vector<GpuVert> verts;
+        static std::vector<UINT> offsets;
+        std::vector<const HdTri*> actors;
+        verts.clear();offsets.resize(ntri+1);
+        verts.reserve(ntri*3 + (c.lamp[3]>0 ? plane::picture.body.size() : 0));
+        auto backup=[](const HdTri& t){return (t.texIndex&0x80) && !t.echo && t.texIndex!=0xff;};
+        StageIndices indices;
+        const GrassWindow grassWindow(wide);
+        bool replaced=false;
         for (size_t i = 0; i < ntri; i++) {
+            offsets[i]=indices.offset(verts.size());
             const HdTri& t = tris[i];
-            if(t.texIndex==0xff)continue;
+            if(t.texIndex==0xff){
+                actors.push_back(&t);
+                replaced=g_settings.hd_characters && cast::drawable(t);
+                continue;
+            }
+            if(replaced && backup(t))continue;
             const bool rail=t.surface>=40 && t.surface<60;
             if(rail && ropeOn && !t.arc_phase && !t.echo && !t.effect_alpha &&
                hemp::picture.cell[t.surface-40].m[15]>.5f && railing::ready()){
                 ropeMask|=1u<<(t.surface-40);++railFaces;
                 continue;
             }
+            // Projected shadows replace native blobs. The stage pixel shader
+            // discards every surface-3 sample under this same lamp condition.
+            if(t.surface==3 && c.lamp[3]>0)continue;
             if(t.surface==8 && planted)continue;
             if(t.surface==30 && shrubs)continue;
             if(t.surface==7){
                 if(!planted)continue;
-                ++grassTriangles;
+                const size_t first=i;
+                packGrass(verts,indices,tris,ntri,i,offsets.data(),grassWindow);
+                grassTriangles+=UINT(i-first+1);
+                continue;
             }
             const uint32_t flags = (t.flat ? 1u : 0u) | (t.tex4bpp ? 2u : 0u) | (t.blend ? 4u : 0u)
                                    | (t.arc_phase ? 8u : 0u) | (arc_reversed(t.arc_phase) || koyoku::active(t.arc_phase) ? 16u : 0u)
@@ -1088,7 +1277,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             const uint32_t p0 = (t.palOffset & 0xffff) | (custom_palette(t.arc_phase) ? (arc_color(t.arc_phase)<<24) : 0u) | ((t.arc_phase ? (uint32_t)(arc_opacity(t.arc_phase)*255.f+.5f) : (uint32_t)t.colorIndex) << 16);
             // Bits 20-21 are outside the page index and the blend flags.
             const unsigned part=woodBridge ? ((t.surface==10 || (rail && t.surface>=48))?2u:(t.surface==4 || t.surface==9 || rail)?1u:0u) : 0u;
-            const uint32_t p1 = t.texPageSmall | (part<<20) | ((uint32_t)(t.texIndex & 15) << 16) | (flags << 24);
+            uint32_t p1 = t.texPageSmall | (part<<20) | ((uint32_t)(t.texIndex & 15) << 16) | (flags << 24);
             uint32_t p2 = t.texscrollx | ((uint32_t)t.texscrolly << 16);
             uint32_t p3 = t.tex_mask_x | ((uint32_t)t.tex_mask_y << 16);
             if(blade::active(t.arc_phase)){
@@ -1108,16 +1297,22 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
             const bool room=eligible && chart && rooms::tagged(t.surface) &&
                 rooms::terrain(t.surface)==rooms::terrain(chart);
             const bool deck=eligible && !chart && t.surface==surfaceID;
+            // Never mark a native fallback, echo or effect as a replacement.
+            if((room || (deck && road)) && stageCoverage(t))p1|=1u<<22;
             if(room && rooms::wall(t.surface))++wallTriangles;
             if(deck || room)++deckTriangles;
-            const float surface=t.surface==7?7.f:t.surface>=4?((deck || room)?float(t.surface):2.f):t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
+            indices.plain(verts.size());
+            const float surface=t.surface>=4?((deck || room)?float(t.surface):2.f):t.surface==3?3.f:(t.arc_phase || t.flat || t.blend || t.effect_alpha || t.echo || t.gekko_side) ? 0.f : float(t.surface);
             for (int k = 0; k < 3; k++) {
                 const HdVert& v = t.v[k];
                 // Flat polygons interpolate z linearly in screen space (MAME): use w = 1.
                 const float w = t.flat ? 1.0f : (v.w > 1e-6f ? v.w : 1e-6f);
-                verts[i * 3 + k] = {v.x, v.y, v.z, w, deck && !road?v.boardU:v.s, deck && !road?v.boardV:v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, deck && road?v.boardU:v.nx,deck && road?v.boardV:v.ny,v.nz,surface, p0, p1, p2, p3};
+                verts.push_back({v.x, v.y, v.z, w, deck && !road?v.boardU:v.s, deck && !road?v.boardV:v.t, v.light, (t.effect_alpha ? -float(t.effect_alpha) : float(t.echo_alpha))/255.f, deck && road?v.boardU:v.nx,deck && road?v.boardV:v.ny,v.nz,surface, p0, p1, p2, p3});
             }
         }
+        offsets[ntri]=indices.offset(verts.size());
+        const bool indexed=indices.finish();
+        const UINT shadowStart=UINT(verts.size());
         static const bool reportDeck=std::getenv("SS64_SUN_LOG")!=nullptr;
         if(reportDeck && chart)fprintf(stderr,"[rooms] frame %u stage %u floor %u wall %u\n",
             hw_frame_number(),arenaID,deckTriangles-wallTriangles,wallTriangles);
@@ -1126,7 +1321,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         if(c.lamp[3]>0){
             auto& shot=plane::picture;
             hdCaster=!shot.backup.empty() && g_settings.hd_characters && haoh::ensure() &&
-                std::all_of(tris,tris+ntri,[](const HdTri& t){return t.texIndex!=0xff || cast::drawable(t);});
+                std::all_of(actors.begin(),actors.end(),[](const HdTri* t){return cast::drawable(*t);});
             shadeplane::append(verts,shot.body);
             if(!hdCaster)shadeplane::append(verts,shot.backup);
         }
@@ -1136,6 +1331,8 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         if(sun::environment() && !spring && (breeze::frontCount || (forest && breeze::ticks)))
             garden::foreground(verts,L.xscroll,wide);
         const UINT afterFront=UINT(verts.size());
+        // Some frames contain only indexed character or stage meshes.
+        if(verts.empty())verts.emplace_back();
         const size_t bytes = verts.size() * sizeof(GpuVert);
         if (bytes > g_vb_cap) {
             release(g_vb);
@@ -1162,7 +1359,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
         g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
 
-        if(c.lamp[3]>0)shadeplane::render(tris,ntri,c,vp,sky-UINT(ntri*3),hdCaster);
+        if(c.lamp[3]>0)shadeplane::render(actors,c,vp,shadowStart,sky-shadowStart,hdCaster);
         if(deckTriangles){g_ctx->PSSetShaderResources(4,1,&material->srv);g_ctx->PSSetSamplers(4,1,&material->sampler);}
         if(afterSky>sky){
             D3D11_RECT clip{0,0,rw,rh};
@@ -1178,46 +1375,75 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
         if(shrubs && deckTriangles)garden::draw(stride,off,rw,rh);
         if(ropeMask)railing::draw(ropeMask,stride,off,rw,rh);
         if(woodBridge && reportDeck)fprintf(stderr,"[railing] %u stage %u mask %02x faces %u\n",hw_frame_number(),arenaID,ropeMask,railFaces);
-        if(ink)celmask::bind();
+        // Stage geometry before the first actor only writes zero to the mask.
+        bool maskBound=false;
         // Draw in order, one call per run of triangles sharing a clip rectangle and blend mode.
         // buffer x 256 is the middle of the target; 512 buffer pixels span rw / wide
         const float sx = rw / (512.0f * wide), sy = rh / 512.0f, x0 = rw * 0.5f - 256.0f * sx;
         const unsigned jets=sogetsu_replacement_on()?gekko_pass::prepare(wide):0;
+        haoh::Bindings bindings;
         const HdTri* upper=nullptr;
+        bool stageBound=false;
+        int blendState=-1;
+        const HdTri* clipState=nullptr;
         size_t start = 0;
         while (start < ntri) {
             size_t end = start + 1;
             const HdTri& a = tris[start];
             // A pose marker draws an immutable indexed mesh. The tagged original
             // triangles remain available if this device cannot load the pass.
-            auto backup=[](const HdTri& t){return (t.texIndex&0x80) && !t.echo && t.texIndex!=0xff;};
             if(a.gekko_side && (jets & a.gekko_side)){++start;continue;}
             while (a.texIndex!=0xff && end < ntri && tris[end].texIndex!=0xff &&
                    backup(a)==backup(tris[end]) && tris[end].clip_l == a.clip_l && tris[end].clip_r == a.clip_r &&
                    tris[end].clip_t == a.clip_t && tris[end].clip_b == a.clip_b && tris[end].blend == a.blend && tris[end].echo == a.echo &&
                    tris[end].effect_alpha == a.effect_alpha && tris[end].gekko_side==a.gekko_side) end++;
-            g_ctx->OMSetDepthStencilState(a.blend ? g_dss_3d_blend : g_dss_3d, 0);
-            g_ctx->OMSetBlendState(a.blend && !mame_blend() ? g_bs_3dblend : g_bs_off, nullptr, 0xffffffff);
-            D3D11_RECT r = {(LONG)(x0 + a.clip_l * sx), (LONG)(a.clip_t * sy), (LONG)(x0 + (a.clip_r + 1) * sx), (LONG)((a.clip_b + 1) * sy)};
-            if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }   // full-screen view: the whole width
-            g_ctx->RSSetScissorRects(1, &r);
+            const UINT first=offsets[start], count=offsets[end]-first;
+            if(a.texIndex!=0xff && !count){start=end;continue;}
+            // Mesh and face-mask bindings preserve these states across body parts.
+            if(blendState!=a.blend){
+                g_ctx->OMSetDepthStencilState(a.blend ? g_dss_3d_blend : g_dss_3d, 0);
+                g_ctx->OMSetBlendState(a.blend && !mame_blend() ? g_bs_3dblend : g_bs_off, nullptr, 0xffffffff);
+                blendState=a.blend;
+            }
+            if(!clipState || a.clip_l!=clipState->clip_l || a.clip_r!=clipState->clip_r ||
+               a.clip_t!=clipState->clip_t || a.clip_b!=clipState->clip_b){
+                D3D11_RECT r = {(LONG)(x0 + a.clip_l * sx), (LONG)(a.clip_t * sy), (LONG)(x0 + (a.clip_r + 1) * sx), (LONG)((a.clip_b + 1) * sy)};
+                if (a.clip_l <= 0 && a.clip_r >= 512) { r.left = 0; r.right = rw; }
+                g_ctx->RSSetScissorRects(1, &r);
+                clipState=&a;
+            }
             if(a.texIndex==0xff){
-                if(g_settings.hd_characters && (cast::actor(a)||haoh::ensure()))cast::draw(a,upper,false);
+                if(ink && !maskBound){celmask::bind();maskBound=true;}
+                if(g_settings.hd_characters && (cast::actor(a)||haoh::ensure()))cast::draw(a,upper,false,bindings);
+                stageBound=false;
                 upper=&a;
                 start=end;continue;
             }
             if(backup(a) && g_settings.hd_characters && upper && cast::drawable(*upper)){start=end;continue;}
+            bindings.restore();
+            if(indexed && !stageBound){
+                g_ctx->IASetIndexBuffer(g_stageIB,DXGI_FORMAT_R32_UINT,0);
+                stageBound=true;
+            }
+            auto drawRun=[&](){
+                if(indexed)g_ctx->DrawIndexed(count,first,0);
+                else g_ctx->Draw(count,first);
+            };
             if (a.echo || a.effect_alpha) {
+                blendState=-1; // The depth-only and equal passes override both states.
                 // Blend the nearest visible surface once, including multi-panel smoke.
                 g_ctx->OMSetDepthStencilState(g_dss_3d, 0);
                 g_ctx->OMSetBlendState(g_depth_only, nullptr, 0xffffffff);
-                g_ctx->Draw((UINT)((end-start)*3), (UINT)(start*3));
+                drawRun();
                 g_ctx->OMSetDepthStencilState(g_echo_equal, 0);
                 g_ctx->OMSetBlendState(g_bs_3dblend, nullptr, 0xffffffff);
             }
-            g_ctx->Draw((UINT)((end - start) * 3), (UINT)(start * 3));
+            drawRun();
             start = end;
         }
+        bindings.restore();
+        if(indexed)g_ctx->IASetIndexBuffer(nullptr,DXGI_FORMAT_R32_UINT,0);
+        if(ink && !maskBound)celmask::bind();
         if(ink)g_ctx->OMSetRenderTargets(1,&g_rtv_ms,g_dsv_ms);
         if(afterFront>afterSky){
             D3D11_RECT clip{0,0,rw,rh};
@@ -1241,9 +1467,9 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     }
     g_ctx->OMSetBlendState(g_bs_off, nullptr, 0xffffffff);
     if(ink)celmask::finish();
+    if(inkGrid)celmask::markTiles();
     snowtracks::usage(arenaID);
     if (g_rt_samples > 1) g_ctx->ResolveSubresource(g_rt_res, 0, g_rt_ms, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
-    else g_ctx->CopyResource(g_rt_res, g_rt_ms);
 
     bool hasMist=mistOn && valley::update(c,hw_frame_number());
     if(hasMist && SUCCEEDED(g_ctx->Map(g_cb,0,D3D11_MAP_WRITE_DISCARD,0,&m))){
@@ -1265,6 +1491,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     ID3D11ShaderResourceView* srvs[5] = {g_srv_below, g_srv_over, g_srv_res, g_up_srv[0][1], g_up_srv[1][1]};
     g_ctx->PSSetShaderResources(0, 5, srvs);
     if(ink)g_ctx->PSSetShaderResources(5,1,&celmask::srv);
+    if(inkGrid)g_ctx->PSSetShaderResources(10,1,&celmask::coverage);
     if(hasMist)valley::bind();
     ID3D11SamplerState* samps[3] = {g_samp_point, g_samp_linear, g_samp_linear_clamp};
     g_ctx->PSSetSamplers(0, 3, samps);
@@ -1272,6 +1499,7 @@ bool hd_draw(ID3D11RenderTargetView* target, int vx, int vy, int vw, int vh) {
     g_ctx->Draw(3, 0);
     ID3D11ShaderResourceView* none[6] = {};
     g_ctx->PSSetShaderResources(0, 6, none);
+    if(inkGrid)g_ctx->PSSetShaderResources(10,1,none);
     if(hasMist)valley::unbind();
     return true;
 }

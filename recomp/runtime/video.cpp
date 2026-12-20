@@ -287,7 +287,9 @@ struct TileCache {
 
 // MAME get_tile_info + pixmap lookup. Returns false for a transparent pixel.
 inline bool tilemap_pixel(int tm, const TilemapKind& k, u32 px, u32 py, u16& pen, TileCache& tc) {
-    const u32 col = px / k.tile_w, row = py / k.tile_h;
+    // All hardware tiles are square, either 8 or 16 pixels.
+    const unsigned shift = 3 + k.size;
+    const u32 col = px >> shift, row = py >> shift;
     const u32 tile_index = row * k.cols + col;
     if (tile_index != tc.index) {
         tc.index = tile_index;
@@ -307,7 +309,7 @@ inline bool tilemap_pixel(int tm, const TilemapKind& k, u32 px, u32 py, u16& pen
         tc.colorbase = tc.g->granularity * (color % tc.g->colors);
     }
     const Gfx& g = *tc.g;
-    int x = px % k.tile_w, y = py % k.tile_h;
+    int x = px & (k.tile_w - 1), y = py & (k.tile_h - 1);
     if (tc.flip & 1) x = k.tile_w - 1 - x;    // TILE_FLIPX
     if (tc.flip & 2) y = k.tile_h - 1 - y;    // TILE_FLIPY
     const u8 p = gfx_pixel(g, tc.code, x, y);
@@ -330,8 +332,12 @@ const u32* tilemap_clut(int tm) {
 }
 
 static stage_scroll::Shift backdropShift[4]{};
-static bool backdropRedraw = false;
+static bool pairedBackdrop = false;
 
+// For a moving midpoint, sample unshifted layers once but blend against
+// the two independent backgrounds. Shifted layers keep separate coordinates.
+enum class BackTarget { Display, Native, Both };
+template<BackTarget target=BackTarget::Display>
 void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind& k, int wraparound,
                                 u8 drawformat, u8 alpha, u8 mosaic, int splitside) {
     int source_line_to_use = cliprect.min_y;
@@ -407,7 +413,7 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
     }
 
     u32 startx = xtopleft, starty = ytopleft;
-    if (backdropRedraw) {
+    if (target==BackTarget::Display && pairedBackdrop) {
         startx += backdropShift[tm].x;
         starty += backdropShift[tm].y;
         xinc += backdropShift[tm].stepX;
@@ -449,7 +455,9 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
     startx += (u32)cliprect.min_x * (u32)incxx + (u32)source_line_to_use * (u32)incyx;
     starty += (u32)cliprect.min_x * (u32)incxy + (u32)source_line_to_use * (u32)incyy;
 
-    u32* dest = &g_draw[cliprect.min_y * g_stride + g_xoff + cliprect.min_x];
+    u32* native = &g_bitmap[cliprect.min_y * VIDEO_W];
+    u32* dest = target==BackTarget::Native ? native+cliprect.min_x :
+                &g_draw[cliprect.min_y * g_stride + g_xoff + cliprect.min_x];
     u32 cx = startx, cy = starty;
     // Mosaic blocks are counted from screen x = 0: when the line starts in the widescreen margin,
     // skip to the first block boundary so the blocks on screen stay where they are.
@@ -472,7 +480,11 @@ void tilemap_draw_roz_core_line(const Rect& cliprect, int tm, const TilemapKind&
         } else mosaic_counter--;
         if (opaque) {
             // (alpha is always 0x80 on this hardware: plot's mode 3 is the 50% blend)
-            if (drawformat >= 1 && drawformat <= 3) plot(dest, clut[datasrc], drawformat);
+            if (drawformat >= 1 && drawformat <= 3) {
+                plot(dest, clut[datasrc], drawformat);
+                if constexpr(target==BackTarget::Both)
+                    if(unsigned(x)<VIDEO_W) plot(native+x, clut[datasrc], drawformat);
+            }
         }
     }
 }
@@ -501,7 +513,14 @@ void draw_tilemap(int tm, int line) {
         tilemap_draw_roz_core_line(r, tm, k, wrap, get_blend_mode(tm), 0x80, mosaic, 1);
         r.min_x = -g_ext; r.max_x = 255;
         tilemap_draw_roz_core_line(r, tm, k, wrap, get_blend_mode(tm), 0x80, mosaic, 2);
+    } else if(pairedBackdrop && !backdropShift[tm].changed()) {
+        tilemap_draw_roz_core_line<BackTarget::Both>(clip, tm, k, wrap, get_blend_mode(tm), 0x80, mosaic, 0);
     } else {
+        if(pairedBackdrop) {
+            Rect native=g_visarea;
+            native.min_y=native.max_y=line;
+            tilemap_draw_roz_core_line<BackTarget::Native>(native, tm, k, wrap, get_blend_mode(tm), 0x80, mosaic, 0);
+        }
         tilemap_draw_roz_core_line(clip, tm, k, wrap, get_blend_mode(tm), 0x80, mosaic, 0);
     }
 }
@@ -568,8 +587,10 @@ void draw_sprite_line(s32 curyy, s16 ypos, s16 xpos, int chainx, s32 dx, int yti
     u16 srcpix = 0;
     u8 mosaic_count_x = 0;
     for (int xdrw = 0; xdrw <= chainx; xdrw++) {
-        u32 dstwidth = 0;
-        do { srcpix_x += dx; dstwidth++; } while (srcpix_x < 0x100000);
+        // dx is a strictly positive zoom step. Advance to the next
+        // tile boundary in one step, retaining the same fractional carry.
+        const u32 dstwidth = (0x100000u - srcpix_x + dx - 1) / dx;
+        srcpix_x += dstwidth * dx;
         srcpix_x &= 0x0fffff;
         u32 tileno; u16 pal; u8 gfxregion;
         get_tile_details(chaini, currentsprite, xdrw, ytileblock, chainx, chainy, xflip, yflip, tileno, pal, gfxregion);
@@ -603,10 +624,15 @@ bool g_sprite_zsort = false;
 #include "sanren_cards.h"
 
 // One screen line of every queued sprite, in sprite-list order (MAME's per-sprite row loop).
+// Only jobs intersecting this row can write their priority into the bitmap.
+// Transparent or occluded jobs may set an extra bit, which is harmless.
+u8 spriteGroups[VIDEO_H]{};
 void draw_sprites_line(int y) {
+    unsigned groups=0;
     for (const SpriteJob& j : g_sprite_jobs) {
         const int curyy = y - j.ystart;
         if (curyy < 0 || curyy >= j.height) continue;
+        groups |= 1u << (j.group >> 12);
         // MAME's mosaic row counter: realline repeats each (mosaic + 1) rows.
         const int realline = j.mosaic ? curyy - curyy % (j.mosaic + 1) : curyy;
         const u32 full_srcpix_y2 = realline * j.dy;
@@ -615,6 +641,7 @@ void draw_sprites_line(int y) {
                          j.currentsprite, j.chainy, j.xflip, j.yflip, j.zval, g_sprite_zsort, j.blend, j.group,
                          j.checkerboard, j.mosaic, j.fill);
     }
+    spriteGroups[y]=u8(groups);
 }
 
 // "HUD at the screen edges" (widescreen): how far to move one front-layer sprite sideways.
@@ -664,6 +691,7 @@ static void maple_clock(bool forest){
 }
 void draw_sprites_buffer(int hud_shift = 0,bool forest=false,bool overlay=false) {
     memset(m_sprite_bitmap, 0, sizeof(m_sprite_bitmap));
+    memset(spriteGroups,0,sizeof(spriteGroups));
     if (g_debug_view) { g_sprite_jobs.clear(); sanren_cards::collect(); return; }   // (no sprites behind a developers' tool)
     const int spriteoffsx = (m_spriteregs[1] >> 0) & 0xffff;
     const int spriteoffsy = (m_spriteregs[1] >> 16) & 0xffff;
@@ -701,8 +729,7 @@ void draw_sprites_buffer(int hud_shift = 0,bool forest=false,bool overlay=false)
 
         const s32 dx = zoomx << zoom_shift;
         const s32 dy = zoomy << zoom_shift;
-        u32 full_srcpix_y = 0, full_dstheight = 0;
-        do { full_srcpix_y += dy; full_dstheight++; } while (full_srcpix_y < (u32)((chainy + 1) * 0x100000) && full_dstheight < 4096);
+        const u32 full_dstheight = std::min(4096u, ((chainy + 1) * 0x100000u + dy - 1) / dy);
 
         // MAME draws each sprite's rows here, top to bottom. We queue the sprite and draw all
         // sprites line by line below (in parallel); per line they're still drawn in this order,
@@ -849,6 +876,7 @@ void export_sprite_pictures() {
 }
 
 void mixsprites_test(u16 priority, int y) {
+    if (!(spriteGroups[y] & (1u << (priority >> 12)))) return;
     const u8 spriteblendtype = (m_tcram[0x4c / 4] >> 16) & 1;
     const u16* src = &m_sprite_bitmap[y * WIDE_W + WIDE_M];
     u32* dst = &g_draw[y * g_stride + g_xoff];
@@ -863,12 +891,14 @@ void mixsprites_test(u16 priority, int y) {
                        l.z==m_sprite_zbuffer[y*WIDE_W+WIDE_M+x]){maple=true;break;}
                 }
                 if(maple){
-                    if(!backdropRedraw && x>=0 && x<VIDEO_W)maplePixels[y].push_back({x,pal_main[srcpix&0xfff]});
+                    if(x>=0 && x<VIDEO_W)maplePixels[y].push_back({x,pal_main[srcpix&0xfff]});
                     continue;
                 }
             }
-            if (srcpix & 0x8000) plot(&dst[x], pal_main[srcpix & 0x0fff], spriteblendtype ? 3 : 2);
-            else plot(&dst[x], pal_main[srcpix & 0x0fff], 1);
+            const int mode=(srcpix & 0x8000) ? (spriteblendtype ? 3 : 2) : 1;
+            const u32 color=pal_main[srcpix & 0x0fff];
+            plot(&dst[x],color,mode);
+            if(pairedBackdrop && unsigned(x)<VIDEO_W) plot(&g_bitmap[y*VIDEO_W+x],color,mode);
         }
     }
 }
@@ -886,7 +916,7 @@ void draw_3d_layer() {
     int xscroll = (m_fbscroll0() >> 21);
     if (xscroll & 0x400) xscroll -= 0x800;
     xscroll += 256;
-    for (int y = g_visarea.min_y; y <= g_visarea.max_y; y++) {
+    run_lines(g_visarea.min_y, g_visarea.max_y, [&](int y) {
         const int realy = ((y - g_visarea.min_y) * yinc) >> 16;
         const u16* src = &g_color_buffer_3d[(realy & 0x1ff) * 512];
         const u16* over = &g_blend_buffer_3d[(realy & 0x1ff) * 512];
@@ -910,7 +940,7 @@ void draw_3d_layer() {
                 if (alpha) *dst=alpha_blend_r32(*dst,pal_3d[(color&0xf7ff)|palbase],alpha);
             }
         }
-    }
+    });
 }
 
 // ---- whole frame (MAME screen_update) ----------------------------------------------------------
@@ -956,9 +986,11 @@ private:
     }
     void work() {
         for (;;) {
-            const int y = m_next.fetch_add(1);
-            if (y > m_last) break;
-            (*m_fn)(y);
+            constexpr int rows = 4;
+            const int first = m_next.fetch_add(rows, std::memory_order_relaxed);
+            if (first > m_last) break;
+            const int last = std::min(first + rows - 1, m_last);
+            for(int y=first;y<=last;++y) (*m_fn)(y);
         }
     }
     void loop() {
@@ -1008,16 +1040,14 @@ void draw_front_layers() { g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_fr
 void draw_to_wide(u32* buf) { g_draw = buf; g_stride = WIDE_W; g_xoff = WIDE_M; g_ext = WIDE_M; }
 void draw_to_picture() { g_draw = g_bitmap; g_stride = VIDEO_W; g_xoff = 0; g_ext = 0; g_over_mode = false; }
 
-// Preserve the arcade bitmap and sprite priorities. Reuse the current sprite
-// buffer before it is rebuilt for the HUD. No changes to video RAM.
-static void stage_backdrop(bool wide, u32 fill) {
+static bool prepare_backdrop() {
     static stage_scroll::History history;
     // Split screen, unscrolled and rotated layouts use other register formats.
     if (!g_arena || g_debug_view || g_extend_mask || !g_settings.fights_60fps ||
         !g_settings.enhanced || netplay_active() || std::strcmp(g_game.name, "sams64") ||
         (m_videoregs[0] & 0x04010001) || (fbcontrol(0) & 1)) {
         history.valid = false;
-        return;
+        return false;
     }
     stage_scroll::Sample now{hw_frame_number(), mem_r32(0x8006a320u),
                              mem_r32(0x8006a4a8u), m_videoregs[0]};
@@ -1031,14 +1061,24 @@ static void stage_backdrop(bool wide, u32 fill) {
         now.layer[tm] = {regs, base, x, y, int((int64_t(s32(r[1])) - x) / 512),
                                          int((int64_t(s32(r[3])) - y) / 512)};
     }
-    if (!history.update(now, video3d_hd_midpoint(), backdropShift)) return;
-    if (wide) draw_to_wide(g_below_w);
-    else g_draw = g_below;
-    std::fill_n(g_draw, g_stride * VIDEO_H, fill);
-    backdropRedraw = true;
-    g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_back_line);
-    backdropRedraw = false;
+    return history.update(now, video3d_hd_midpoint(), backdropShift);
+}
+
+// g_bitmap already contains the fill colour. When a layer moves, produce
+// both pictures in priority order in one worker pass, before rebuilding HUD sprites.
+static void draw_background(bool split,bool wide,u32 fill) {
+    pairedBackdrop=split && prepare_backdrop();
+    if(wide) draw_to_wide(g_below_w);
+    else if(pairedBackdrop) g_draw=g_below;
+    if(wide || pairedBackdrop) std::fill_n(g_draw,g_stride*VIDEO_H,fill);
+    g_lines.run(g_visarea.min_y,g_visarea.max_y,draw_back_line);
     draw_to_picture();
+    if(!pairedBackdrop && wide) {
+        for(int y=0;y<VIDEO_H;y++)
+            memcpy(&g_bitmap[y*VIDEO_W],&g_below_w[y*WIDE_W+WIDE_M],VIDEO_W*sizeof(u32));
+    } else if(!pairedBackdrop && split) memcpy(g_below,g_bitmap,sizeof(g_below));
+    pairedBackdrop=false;
+    finish_maples();
 }
 
 void screen_update(bool split) {
@@ -1159,17 +1199,10 @@ void screen_update(bool split) {
     export_sprite_pictures();
     if ((m_tcram[0x24 / 4] >> 17) & 1) return;
 
+    draw_background(split,wide,fill);
+    draw_3d_layer();
+    draw_front_layers();
     if (wide) {
-        // The back layers once, wide; the normal picture starts as their middle 512 columns.
-        for (auto& p : g_below_w) p = fill;
-        draw_to_wide(g_below_w);
-        g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_back_line);
-        draw_to_picture();
-        for (int y = 0; y < VIDEO_H; y++) memcpy(&g_bitmap[y * VIDEO_W], &g_below_w[y * WIDE_W + WIDE_M], VIDEO_W * sizeof(u32));
-        finish_maples();
-        stage_backdrop(true, fill);
-        draw_3d_layer();
-        draw_front_layers();
         // HUD at the screen edges: the sprites once more, with the fight display's side parts moved
         // out, for the wide front layer only (the normal picture above is finished and untouched).
         if (breeze::frontCount || (g_hud_shift_wanted > 0 && g_arena))
@@ -1181,13 +1214,6 @@ void screen_update(bool split) {
         g_layers_ok = true;
         return;
     }
-
-    g_lines.run(g_visarea.min_y, g_visarea.max_y, draw_back_line);
-    if (split) memcpy(g_below, g_bitmap, sizeof(g_below));
-    finish_maples();
-    if (split) stage_backdrop(false, fill);
-    draw_3d_layer();
-    draw_front_layers();
 
     if (split) {
         // Same front layers again, into the separate layer for the high-resolution compositor.
@@ -1479,9 +1505,10 @@ extern "C" void video_frame(void) {
             t_total = 0; tris_total = 0;
         }
     }
-    if (hd) video3d_hd_snapshot();
+    const bool clear3d = (m_tcram[0x50 / 4] >> 16) & 1;
+    if (hd) video3d_hd_snapshot(clear3d);
     // MAME screen_vblank: at the start of vblank, clear the 3D buffers if tcram 0x50 bit 16 is set.
-    if ((m_tcram[0x50 / 4] >> 16) & 1) video3d_clear();
+    if (clear3d) video3d_clear();
 
     const uint32_t frame = hw_frame_number();
     bool dump = g_video_cfg.dump_dir && ((g_video_cfg.dump_every && frame % g_video_cfg.dump_every == 0) ||

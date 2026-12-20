@@ -252,9 +252,15 @@ static void draw(UINT stride,UINT off,int rw,int rh){
     g_ctx->IASetVertexBuffers(0,1,&vb,&stride,&off);
     g_ctx->IASetIndexBuffer(ib,DXGI_FORMAT_R32_UINT,0);
     unsigned mask=0;
-    for(UINT i=0;i<sections;++i)if(grove::picture.cell[grove::hedgeCell(i)].m[15]>.5f){
-        mask|=1u<<i;
-        g_ctx->DrawIndexed(offsets[i+1]-offsets[i],offsets[i],0);
+    // Adjacent visible sections share the index buffer and all render state.
+    for(UINT i=0;i<sections;){
+        UINT first=i;
+        while(i<sections && grove::picture.cell[grove::hedgeCell(i)].m[15]>.5f){
+            mask|=1u<<i;
+            ++i;
+        }
+        if(first<i)g_ctx->DrawIndexed(offsets[i]-offsets[first],offsets[first],0);
+        else ++i;
     }
     if(mask && logGarden)fprintf(stderr,"[hedge] %u mask=%02x\n",hw_frame_number(),mask);
     g_ctx->IASetVertexBuffers(0,1,&g_vb,&stride,&off);

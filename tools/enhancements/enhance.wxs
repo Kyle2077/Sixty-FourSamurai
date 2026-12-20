@@ -1,48 +1,55 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
 <Package Name="Sixty-Four Samurai Enhancements" Manufacturer="Kyle2077" Language="2052" Codepage="936"
- Version="1.0.0" ProductCode="BFC6C704-3C5C-45EB-A7A7-9B498BD7FC5E" UpgradeCode="524C7FB9-7CD3-4371-91EB-98969A6AD68C" Scope="perUser" InstallerVersion="500">
+ Version="1.0.1" ProductCode="DB18A2DE-E449-5F16-9BEB-C31B66A858E9" UpgradeCode="524C7FB9-7CD3-4371-91EB-98969A6AD68C" Scope="perUser" InstallerVersion="500">
+ <!-- The old package restores the game on commit. Finish that restore
+      before this package takes its backup of the same installation. -->
+ <MajorUpgrade Schedule="afterInstallValidate" DowngradeErrorMessage="已安装较新的增强包。请使用相同或较新的版本。" />
  <SummaryInformation Description="SS64 增强包" Manufacturer="Kyle2077" Codepage="936" />
  <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" CabinetTemplate="ss64{0}.cab" />
  <Property Id="ARPNOMODIFY" Value="1" />
  <Property Id="ARPNOREPAIR" Value="1" />
  <Property Id="INSTALLFOLDER" Secure="yes" />
+ <Property Id="PREVIOUSDIR" Secure="yes">
+   <RegistrySearch Id="UpgradeHere" Root="HKCU" Key="Software\Kyle2077\SS64Enhancements\BFC6C704-3C5C-45EB-A7A7-9B498BD7FC5E" Name="Path" Type="raw" />
+ </Property>
  <Property Id="EXISTING" Secure="yes">
    <RegistrySearch Id="BaseGame" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Sixty-Four Samurai" Name="InstallLocation" Type="raw" />
  </Property>
  <Property Id="CURRENTDIR" Secure="yes">
-   <RegistrySearch Id="InstalledHere" Root="HKCU" Key="Software\Kyle2077\SS64Enhancements\BFC6C704-3C5C-45EB-A7A7-9B498BD7FC5E" Name="Path" Type="raw" />
+   <RegistrySearch Id="InstalledHere" Root="HKCU" Key="Software\Kyle2077\SS64Enhancements\DB18A2DE-E449-5F16-9BEB-C31B66A858E9" Name="Path" Type="raw" />
  </Property>
- <SetProperty Id="INSTALLFOLDER" Value="[EXISTING]" Before="CostInitialize" Sequence="first" Condition="NOT Installed AND NOT INSTALLFOLDER AND EXISTING" />
+ <SetProperty Id="INSTALLFOLDER" Value="[EXISTING]" Before="CostInitialize" Sequence="first" Condition="NOT Installed AND NOT INSTALLFOLDER AND EXISTING AND NOT PREVIOUSDIR" />
+ <SetProperty Id="INSTALLFOLDER" Action="LoadPrevious" Value="[PREVIOUSDIR]" Before="CostInitialize" Sequence="first" Condition="NOT Installed AND NOT INSTALLFOLDER AND PREVIOUSDIR" />
  <SetProperty Id="INSTALLFOLDER" Action="LoadCurrent" Value="[CURRENTDIR]" Before="CostInitialize" Sequence="both" Condition="Installed AND CURRENTDIR" />
  <SetProperty Id="GAMEPATH" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="ui" Condition="NOT Installed" />
  <StandardDirectory Id="LocalAppDataFolder">
    <Directory Id="PPrograms" Name="Programs">
     <Directory Id="INSTALLFOLDER" Name="Sixty-Four Samurai">
-     <Component Id="Enhancement" Guid="2ac86e54-7c9f-54a0-bc18-c2f808475fe8">
-      <RegistryValue Root="HKCU" Key="Software\Kyle2077\SS64Enhancements\BFC6C704-3C5C-45EB-A7A7-9B498BD7FC5E" Name="Path" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+     <Component Id="Enhancement" Guid="188b8438-6d17-5baf-a860-4f6d72e68021">
+      <RegistryValue Root="HKCU" Key="Software\Kyle2077\SS64Enhancements\DB18A2DE-E449-5F16-9BEB-C31B66A858E9" Name="Path" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
       <File Id="F0" Source="$(var.Payload)\SamuraiShodown64.exe" />
-<File Id="F1" Source="$(var.Payload)\bridge.wood" />
-<File Id="F2" Source="$(var.Payload)\firefly.ground" />
-<File Id="F3" Source="$(var.Payload)\galford.d3m" />
-<File Id="F4" Source="$(var.Payload)\genjuro.d3m" />
-<File Id="F5" Source="$(var.Payload)\hanma.d3m" />
-<File Id="F6" Source="$(var.Payload)\hanzo.d3m" />
-<File Id="F7" Source="$(var.Payload)\haoh.d3m" />
-<File Id="F8" Source="$(var.Payload)\haoh.hdm" />
-<File Id="F9" Source="$(var.Payload)\inn.ground" />
-<File Id="F10" Source="$(var.Payload)\kazuki.d3m" />
-<File Id="F11" Source="$(var.Payload)\maple.ground" />
-<File Id="F12" Source="$(var.Payload)\maple.leaves" />
-<File Id="F13" Source="$(var.Payload)\nako.d3m" />
-<File Id="F14" Source="$(var.Payload)\rimururu.d3m" />
-<File Id="F15" Source="$(var.Payload)\rooms.ground" />
-<File Id="F16" Source="$(var.Payload)\shiki.d3m" />
-<File Id="F17" Source="$(var.Payload)\snow.ground" />
-<File Id="F18" Source="$(var.Payload)\sogetsu.d3m" />
-<File Id="F19" Source="$(var.Payload)\terrain.ground" />
-<File Id="F20" Source="$(var.Payload)\torii.ground" />
-<File Id="F21" Source="$(var.Payload)\ukyo.d3m" />
-<File Id="F22" Source="SS64-Enhancements-Licenses.txt" />
+      <File Id="F1" Source="$(var.Payload)\bridge.wood" />
+      <File Id="F2" Source="$(var.Payload)\firefly.ground" />
+      <File Id="F3" Source="$(var.Payload)\galford.d3m" />
+      <File Id="F4" Source="$(var.Payload)\genjuro.d3m" />
+      <File Id="F5" Source="$(var.Payload)\hanma.d3m" />
+      <File Id="F6" Source="$(var.Payload)\hanzo.d3m" />
+      <File Id="F7" Source="$(var.Payload)\haoh.d3m" />
+      <File Id="F8" Source="$(var.Payload)\haoh.hdm" />
+      <File Id="F9" Source="$(var.Payload)\inn.ground" />
+      <File Id="F10" Source="$(var.Payload)\kazuki.d3m" />
+      <File Id="F11" Source="$(var.Payload)\maple.ground" />
+      <File Id="F12" Source="$(var.Payload)\maple.leaves" />
+      <File Id="F13" Source="$(var.Payload)\nako.d3m" />
+      <File Id="F14" Source="$(var.Payload)\rimururu.d3m" />
+      <File Id="F15" Source="$(var.Payload)\rooms.ground" />
+      <File Id="F16" Source="$(var.Payload)\shiki.d3m" />
+      <File Id="F17" Source="$(var.Payload)\snow.ground" />
+      <File Id="F18" Source="$(var.Payload)\sogetsu.d3m" />
+      <File Id="F19" Source="$(var.Payload)\terrain.ground" />
+      <File Id="F20" Source="$(var.Payload)\torii.ground" />
+      <File Id="F21" Source="$(var.Payload)\ukyo.d3m" />
+      <File Id="F22" Source="SS64-Enhancements-Licenses.txt" />
      </Component>
     </Directory>
    </Directory>
@@ -53,13 +60,13 @@
  <CustomAction Id="ValidatePath" BinaryRef="Native" DllEntry="ValidateUI" Execute="immediate" Return="check" />
  <CustomAction Id="CheckTarget" BinaryRef="Native" DllEntry="CheckTarget" Execute="immediate" Return="check" />
  <CustomAction Id="Backup" BinaryRef="Native" DllEntry="Backup" Execute="deferred" Return="check" Impersonate="yes" />
-<SetProperty Id="Backup" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
-<CustomAction Id="UndoBackup" BinaryRef="Native" DllEntry="UndoBackup" Execute="rollback" Return="check" Impersonate="yes" />
-<SetProperty Id="UndoBackup" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
-<CustomAction Id="Restore" BinaryRef="Native" DllEntry="Restore" Execute="commit" Return="check" Impersonate="yes" />
-<SetProperty Id="Restore" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
-<CustomAction Id="Configure" BinaryRef="Native" DllEntry="Configure" Execute="deferred" Return="check" Impersonate="yes" />
-<SetProperty Id="Configure" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+ <SetProperty Id="Backup" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+ <CustomAction Id="UndoBackup" BinaryRef="Native" DllEntry="UndoBackup" Execute="rollback" Return="check" Impersonate="yes" />
+ <SetProperty Id="UndoBackup" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+ <CustomAction Id="Restore" BinaryRef="Native" DllEntry="Restore" Execute="commit" Return="check" Impersonate="yes" />
+ <SetProperty Id="Restore" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+ <CustomAction Id="Configure" BinaryRef="Native" DllEntry="Configure" Execute="deferred" Return="check" Impersonate="yes" />
+ <SetProperty Id="Configure" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
  <InstallExecuteSequence>
   <Custom Action="CheckTarget" Before="InstallValidate" Condition="NOT Installed OR REMOVE~=&quot;ALL&quot;" />
   <Custom Action="UndoBackup" Before="Backup" Condition="NOT Installed" />
@@ -80,8 +87,8 @@
   <DialogRef Id="ExitDialog" />
   <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
   <Dialog Id="ChooseGame" Width="390" Height="252" Title="Sixty-Four Samurai · 增强包">
-    <Control Id="Title" Type="Text" X="18" Y="15" Width="358" Height="25" Text="{&amp;Big}SS64  增强版安装" />
-    <Control Id="Intro" Type="Text" X="19" Y="47" Width="351" Height="32" Text="请先关闭游戏，选择已安装初代 Sixty-Four Samurai 的文件夹。该文件夹须直接包含 SamuraiShodown64.exe。" />
+    <Control Id="Title" Type="Text" X="18" Y="15" Width="358" Height="25" Text="{&amp;Big}SS64  增强版 1.0.1" />
+    <Control Id="Intro" Type="Text" X="19" Y="47" Width="351" Height="32" Text="请先关闭游戏，选择已安装初代 Sixty-Four Samurai 的文件夹。目录须直接包含 SamuraiShodown64.exe。升级请沿用原目录。" />
     <Control Id="Folder" Type="Edit" X="18" Y="83" Width="282" Height="20" Property="GAMEPATH" />
     <Control Id="Browse" Type="PushButton" X="305" Y="82" Width="65" Height="21" Text="浏览..."><Publish Event="DoAction" Value="BrowseGame" /></Control>
     <Control Id="Help" Type="Text" X="19" Y="116" Width="351" Height="48" Text="安装将备份并替换初代主程序，添加全套角色模型、战斗特效、高清场景与中英文菜单。保留已有设置、按键和存档，不修改二代程序。卸载增强包时还原原程序。" />

@@ -67,7 +67,7 @@ int main() {
     pads[0] = {};
     check(A|D);
     held['U'] = held['K'] = false;
-    const int last = binding_action(0, FB_ABX), second = binding_action(1, FB_ABX);
+    const int last = binding_action(0, FB_ABC), second = binding_action(1, FB_ABC);
     assert(bind_set_key(last, 'P') && bind_set_key(second, 'M'));
     assert(bind_toggle_pad(last, SRC_RT) == 0);
     assert(bind_toggle_pad(last, SRC_RS) == 1);
@@ -87,5 +87,94 @@ int main() {
     bind_defaults();
     fe_controls_load();
     check(A|B|C, A|B|C);
-    puts("PASS: legacy config, 4 keyboard and XInput combos, both players, hold/release, overlap, remap, reload, reset");
+    held['H'] = false;
+    pads[1] = {};
+
+    // Reverse the face buttons, give P1 distinct keys, and load the old Xbox shortcut names.
+    f = fopen(path.c_str(), "w");
+    assert(f);
+    fputs("p1_scheme = custom\np1_b1_pad = y\np1_b2_pad = x\np1_b3_pad = b\np1_b4_pad = a\n"
+          "p1_b1_key = U\np1_b2_key = I\np1_b3_key = J\np1_b4_key = K\n"
+          "p1_xy_pad = ls\np1_xy_key = N\np1_bx_pad = rs\np1_abx_key = P\n"
+          "p2_scheme = custom\np2_xy_key = M\np2_bx_key = T\np2_abx_pad = ls\n", f);
+    fclose(f);
+    const WORD physical[] = {0xc000, 0x3000, 0x6000, 0xe000};
+    const XPad shortcuts[] = {{0x0100}, {0x0040}, {0x0080}, {0, 0, 255}};
+    for (int pass = 0; pass < 2; ++pass) {
+        fe_controls_load();
+        for (int i = 0; i < 4; ++i) {
+            pads[0].wButtons = physical[i];
+            check(expected[i]);
+            pads[0] = shortcuts[i];
+            check(expected[i]);
+            pads[0] = {};
+            for (int j = 0; j < 4; ++j) held["UIJK"[j]] = (expected[i] & (A << j)) != 0;
+            check(expected[i]);
+            for (int j = 0; j < 4; ++j) held["UIJK"[j]] = false;
+            held["ONYP"[i]] = true;
+            check(expected[i]);
+            held["ONYP"[i]] = false;
+            check(0);
+        }
+        held['M'] = true;
+        check(0, C|D);
+        held['M'] = false;
+        held['T'] = true;
+        check(0, B|C);
+        held['T'] = false;
+        pads[1].wButtons = 0x0040;
+        check(0, A|B|C);
+        pads[0].wButtons = pads[1].wButtons = 0x0020;
+        check(1 << FB_COIN, 1 << FB_COIN);
+        pads[0].wButtons = pads[1].wButtons = 0x0010;
+        check(1 << FB_START, 1 << FB_START);
+        pads[0] = pads[1] = {};
+        bind_save();
+    }
+    // Regression: R1 was saved as both A+B and the default B+C.
+    f = fopen(path.c_str(), "w");
+    assert(f);
+    fputs("p1_scheme = custom\np1_ab_pad = rb\np1_cd_pad = lb\np1_bc_pad = rb\np1_abc_pad = rt\n"
+          "p2_scheme = custom\np2_ab_pad = lb\np2_bx_pad = lb rb\n", f);
+    fclose(f);
+    const int ab = binding_action(0, FB_AB), bc = binding_action(0, FB_BC);
+    for (int pass = 0; pass < 2; ++pass) {
+        fe_controls_load();
+        assert(bind_pad_count(bc) == 0);
+        pads[0] = buttons[2];
+        pads[1] = buttons[0];  // P2 custom B+C wins over default A+B, even in reverse order.
+        check(A|B, B|C);
+        check(A|B, B|C);
+        pads[0].wButtons |= 0x4000;  // Adding a real C still works.
+        check(A|B|C, B|C);
+        pads[0] = pads[1] = {};
+        held['O'] = true;
+        check(A|B);
+        held['O'] = false;
+        held['Y'] = true;
+        check(B|C);
+        held['Y'] = false;
+        bind_save();
+    }
+    bind_defaults();
+    assert(bind_toggle_pad(ab, SRC_RB) == 1);
+    assert(bind_pad_count(ab) == 2 && bind_pad_count(bc) == 0);
+    pads[0] = pads[1] = buttons[2];
+    check(A|B, B|C);
+    fe_controls_load();
+    check(A|B, B|C);
+    assert(bind_toggle_pad(bc, SRC_RB) == 1);
+    check(B|C, B|C);
+    assert(bind_toggle_pad(ab, SRC_RS) == 1);
+    assert(bind_toggle_pad(ab, SRC_LS) == 1);
+    assert(bind_toggle_pad(ab, SRC_RB) == -1);  // full row must not steal the binding
+    check(B|C, B|C);
+    assert(bind_toggle_pad(ab, SRC_LS) == 0);
+    assert(bind_toggle_pad(ab, SRC_X) == 1);
+    pads[0].wButtons = 0x4000;
+    check(A|B, B|C);
+    assert(bind_toggle_pad(binding_action(0, FB_B3), SRC_X) == 1);
+    check(C, B|C);
+    puts("PASS: shortcut conflicts, R1 vs O, remaps, both players, hold/release, overlap, save/reload, reset, Back and Start");
+    return 0;
 }

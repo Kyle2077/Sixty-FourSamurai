@@ -1,6 +1,6 @@
 # Sixty-Four Samurai · 侍魂 64 增强版
 
-[English](README.md) · **简体中文**　|　[下载 Windows x64 增强包 v1.0.0](https://github.com/Kyle2077/Sixty-FourSamurai/releases/download/ss64-enhancements-v1.0.0/64samurai_enhence.msi) · [版本说明](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.0)
+[English](README.md) · **简体中文**　|　[下载 1.0.1 · Windows x64 MSI](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.1)
 
 这是为**初代《侍魂 64》**制作的非官方增强包。11 名常规角色都可以切换卡通渲染。挥刀时能看到刀光与残像，踩过积雪会留下脚印，摔在吊桥上还能震开身边的浓雾。使用前请先安装[原作者的 Sixty-Four Samurai](https://github.com/RaddSpencer/Sixty-FourSamurai/releases)。
 
@@ -9,10 +9,17 @@
   <em>霸王丸对阵娜可露露 · 冬日村庄</em>
 </p>
 
+## 增强包 1.0.1
+
+- **实验性 60 帧战斗**保留人物和镜头插值。中间帧会复用未移动的背景图层，减少重复投影和草叶顶点上传。
+- **选人和对战**使用预编译的角色着色器，减少确认角色时的停顿。卡通描边和场景绘制也减少了重复计算。
+- **组合键**沿用双方各自的按键设置。旧手柄配置中的自定义按键与默认组合键冲突时，优先保留自定义按键。A+B、C+D、B+C、A+B+C 默认依次对应 LB、LT、RB、RT，一号玩家键盘默认为 O、L、Y、H。
+- **从 1.0.0 升级**时，请退出游戏，运行新版 MSI 并选择原安装目录。安装程序会核对原版备份。要更换目录，请先卸载旧版增强包。
+
 ## 安装与启动
 
 1. 安装[原版游戏](https://github.com/RaddSpencer/Sixty-FourSamurai/releases)，确认初代可以启动，然后退出游戏。增强包已在原版 **0.1.0 beta 2** 上测试。
-2. 运行 [**64samurai_enhence.msi**](https://github.com/Kyle2077/Sixty-FourSamurai/releases/download/ss64-enhancements-v1.0.0/64samurai_enhence.msi)（约 382 MiB，未签名）。选择直接包含 `SamuraiShodown64.exe` 的可写文件夹。安装程序会备份原文件，装入增强版主程序、完整角色模型和场景素材。
+2. 运行 `64samurai_enhence.msi`（未签名）。选择直接包含 `SamuraiShodown64.exe` 的可写文件夹。安装程序会备份原文件，装入增强版主程序、完整角色模型和场景素材。
 3. 用原来的快捷方式启动游戏。按 **Tab** 或 **Esc** 打开菜单。默认语言为简体中文，可在 **游戏 → 菜单语言 / Menu language** 切换英文。
 4. 离线对战时，将 **显示 → 图形模式** 设为 **增强**，再进入 **显示 → SS64 增强设置** 调整各项效果。
 

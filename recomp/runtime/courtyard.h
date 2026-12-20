@@ -11,20 +11,19 @@ float4 courtyard(VO i) {
     T=normalize(T-U*dot(T,U));
     float3 N=normalize(U-2.55*(T*dx+cross(T,U)*dy));
     float3 L=lamp.w>0?normalize(lamp.xyz):normalize(float3(-.71,.97,-.1));
-    float3 rock=resolve(0x441u).rgb;
-    float3 earth=resolve(0x452u).rgb;
-    float3 leaf=lerp(resolve(0x45bu).rgb,resolve(0x45au).rgb,.36);
-    // Damp stone, compacted dirt, grass. Resolve live stage colors
-    // independently of the R2 light toggle, including round transitions.
-    rock=lerp(rock,dot(rock,float3(.22,.63,.15)).xxx,.23)*1.28;
-    earth=lerp(earth,dot(earth,float3(.22,.63,.15)).xxx,.14)*1.32;
-    leaf=leaf*float3(1.34,1.70,1.46)+earth*.074;
-    if(i.n.w>5.5){
-        // The second area reuses palette 440 with a different layout.
+    float3 rock,earth,leaf;
+    [branch] if(i.n.w>5.5){
         float3 slab=resolve(0x446u).rgb;
         rock=lerp(slab,dot(slab,float3(.22,.63,.15)).xxx,.18)*1.23;
         earth=resolve(0x44cu).rgb*.55;
         leaf=lerp(resolve(0x441u).rgb,resolve(0x442u).rgb,.32)*float3(1.03,1.24,1.16);
+    }else{
+        rock=resolve(0x441u).rgb;
+        earth=resolve(0x452u).rgb;
+        leaf=lerp(resolve(0x45bu).rgb,resolve(0x45au).rgb,.36);
+        rock=lerp(rock,dot(rock,float3(.22,.63,.15)).xxx,.23)*1.28;
+        earth=lerp(earth,dot(earth,float3(.22,.63,.15)).xxx,.14)*1.32;
+        leaf=leaf*float3(1.34,1.70,1.46)+earth*.074;
     }
     float3 base=p.r*rock+p.g*earth+p.b*leaf;
     float3 result=base;

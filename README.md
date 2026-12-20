@@ -1,6 +1,6 @@
 # Sixty-Four Samurai · SS64 Enhancements
 
-**English** · [简体中文](README.zh-CN.md)　|　[Download v1.0.0 for Windows x64](https://github.com/Kyle2077/Sixty-FourSamurai/releases/download/ss64-enhancements-v1.0.0/64samurai_enhence.msi) · [Release notes](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.0)
+**English** · [简体中文](README.zh-CN.md)　|　[Download 1.0.1 · Windows x64 MSI](https://github.com/Kyle2077/Sixty-FourSamurai/releases/tag/ss64-enhancements-v1.0.1)
 
 An unofficial upgrade for the **first Samurai Shodown 64**. Switch all 11 regular fighters to toon shading, follow a sword swing through its afterimages, and see footsteps press into snow. Requires a working [Sixty-Four Samurai installation](https://github.com/RaddSpencer/Sixty-FourSamurai/releases).
 
@@ -9,10 +9,17 @@ An unofficial upgrade for the **first Samurai Shodown 64**. Switch all 11 regula
   <em>Haohmaru vs. Nakoruru · Winter village</em>
 </p>
 
+## Enhancements 1.0.1
+
+- **Experimental 60 FPS fights** retain fighter and camera interpolation. Intermediate frames reuse stationary background layers, with fewer repeated projections and grass vertex uploads.
+- **Fighter selection and combat** use precompiled fighter shaders to reduce the pause when you confirm a fighter. Toon outlines and stage rendering also do less redundant work.
+- **Button combinations** keep each player's bindings. Custom gamepad assignments take priority over conflicting defaults in older layouts. A+B, C+D, B+C and A+B+C default to LB, LT, RB and RT, or O, L, Y and H on player one's keyboard.
+- **Upgrading from 1.0.0** requires the same game folder. Close the game and run the new MSI. The installer checks your original backup. Uninstall the old enhancement first if you want to change folders.
+
 ## Install and play
 
 1. Install the [original game](https://github.com/RaddSpencer/Sixty-FourSamurai/releases) and launch the first title once. Close it before installing the patch. Tested with **0.1.0 beta 2**.
-2. Run [**64samurai_enhence.msi**](https://github.com/Kyle2077/Sixty-FourSamurai/releases/download/ss64-enhancements-v1.0.0/64samurai_enhence.msi) (382 MiB, unsigned). Choose the writable folder that directly contains `SamuraiShodown64.exe`. The installer backs up the original files and adds the complete model and stage pack.
+2. Run `64samurai_enhence.msi` (unsigned). Choose the writable folder that directly contains `SamuraiShodown64.exe`. The installer backs up the original files and adds the complete model and stage pack.
 3. Start the game from your usual shortcut. Press **Tab** or **Esc**. The menu starts in Simplified Chinese. Choose **游戏 → 菜单语言 / Menu language → English**.
 4. For all effects, play offline with **Display → Graphics → Enhanced**. Open **Display → SS64 Enhancements** to customize the visuals.
 
